@@ -1,3 +1,6 @@
+//T=10 minute
+//ph ok 6.8-7.2
+
 #include "Arduino.h"
 #include "PCF8575.h"
 #include <LiquidCrystal_I2C.h>  // by Frank de Brabander ver 1.1.2
@@ -22,6 +25,14 @@
 
 ModbusMaster node12;
 ModbusMaster node13;
+
+// Julat pH sasaran & tempoh buang air
+const float PH_MIN_OK = 6.8;
+const float PH_MAX_OK = 7.5;
+const float PH_DRY_MIN = 8.0;                       // Bacaan sensor kering (bawah)
+const float PH_DRY_MAX = 8.9;                       // Bacaan sensor kering (atas)
+const unsigned long T_REPLACE_WATER_SEC = 10 * 60;  // 10 minit (600 saat)
+const unsigned long T_PIPE_DRAIN_SEC = 30;          // 30 saat untuk kosongkan paip
 
 // ==========================================
 // RUANGAN DEFINE MASA DEFAULT (Format 24-jam)
@@ -57,8 +68,8 @@ const int PIN[16] = { P0, P1, P2, P3, P4, P5, P6, P7, P8, P9, P10, P11, P12, P13
 char inputBuffer[32];
 size_t bufferIndex = 0;
 
-const uint8_t RELAY_ON  = LOW;   // Change to HIGH for Active High
-const uint8_t RELAY_OFF = HIGH;  // Change to LOW for Active High
+const uint8_t RELAY_ON = HIGH;  // Change to HIGH for Active High
+const uint8_t RELAY_OFF = LOW;  // Change to LOW for Active High
 
 // Struktur pemetaan setiap injap MBV (PCF mana, pin buka, pin tutup)
 struct ValveMap {
@@ -99,15 +110,19 @@ const long GMT_OFFSET_SEC = 8 * 3600;          // 8 jam x 3600 saat
 const int DAYLIGHT_OFFSET_SEC = 0;
 
 // Tetapan WiFi & MQTT
-// const char *WIFI_SSID = "CPE-5D95";
-// const char *WIFI_PASS = "1234567890";
-const char *WIFI_SSID = "ITDC-TP1";
-const char *WIFI_PASS = "123456789";
+const char *WIFI_SSID = "CPE-5D95";
+const char *WIFI_PASS = "1234567890";
+// const char *WIFI_SSID = "ITDC-TP1";
+// const char *WIFI_PASS = "123456789";
 const char *MQTT_BROKER = "broker.hivemq.com";
 const int MQTT_PORT = 1883;
 
+// Pemboleh ubah status WiFi & NTP
+bool ntpSynced = false;
+const unsigned long WIFI_CONNECT_TIMEOUT_MS = 15000;  // Had masa tunggu WiFi di setup() (15 saat)
+
 // Pemboleh ubah aktif & Mod Testing/Commissioning
-bool testMode = true;                 // true = Testing (1 kolam), false = Normal (P01-P16)
+bool testMode = true;                 // true = Testing (1 kolam), false = Normal (P01-P14)
 String testPoolId = DEFAULT_POOL_ID;  // Kolam pilihan untuk mod testing
 String poolId = DEFAULT_POOL_ID;      // Kolam aktif semasa penghantaran MQTT
 
@@ -223,13 +238,21 @@ void setup() {
 
 	connectStartTime = millis();
 
-	// 1) Tunggu sehingga WiFi berjaya disambungkan sebelum masuk loop()
+	// 1) Cuba sambung WiFi sehingga berjaya ATAU tamat tempoh 15 saat
 	while (!handleWiFiAndLCD()) {
+		if (millis() - connectStartTime >= WIFI_CONNECT_TIMEOUT_MS) {
+			Serial.println("WiFi timeout! Sistem diteruskan dalam mod STANDALONE.");
+			showLcd("WiFi Timeout!       ", "Standalone Mode ON  ", "Serial & MBV Ready  ");
+			delay(2000);
+			break;
+		}
 		yield();  // Elak Watchdog Timer (WDT) reset pada ESP32
 	}
 
-	// 2) Kemas kini masa RTC dalaman ESP32 menggunakan NTP sebelum masuk loop()
-	syncNTPAndLCD();
+	// 2) Segerak masa NTP hanya jika WiFi berjaya disambung
+	if (WiFi.status() == WL_CONNECTED) {
+		syncNTPAndLCD();
+	}
 
 	// 3) Tetapan pelayan MQTT
 	mqttClient.setServer(MQTT_BROKER, MQTT_PORT);
@@ -322,6 +345,9 @@ void readAndPublishSensors(const char *taskLabel) {
 		lcd.print("MQTT Connect Failed ");
 		delay(2000);
 	}
+
+	// 3. Jalankan semakan & buang air jika pH di luar julat (6.8 - 7.2)
+	replace_water(tankNum, phVal);
 }
 
 // ==========================================
@@ -400,12 +426,12 @@ void handleRoot() {
 	html += "<label for='mode'>Mod Operasi:</label>";
 	html += "<select id='mode' name='mode'>";
 	html += "<option value='1'" + String(testMode ? " selected" : "") + ">Testing (1 Kolam Sahaja)</option>";
-	html += "<option value='0'" + String(!testMode ? " selected" : "") + ">Normal (Semua Kolam P01-P16)</option>";
+	html += "<option value='0'" + String(!testMode ? " selected" : "") + ">Normal (Semua Kolam P01-P15)</option>";
 	html += "</select>";
 
 	html += "<label for='pool'>Pilih Kolam Ujian (Pool ID):</label>";
 	html += "<select id='pool' name='pool'>";
-	for (byte i = 1; i <= 16; i++) {
+	for (byte i = 1; i <= 15; i++) {
 		String pid = (i <= 9) ? ("P0" + String(i)) : ("P" + String(i));
 		html += "<option value='" + pid + "'" + (testPoolId == pid ? " selected" : "") + ">" + pid + "</option>";
 	}
@@ -499,7 +525,7 @@ void task1() {
 		poolId = testPoolId;
 		readAndPublishSensors(poolId.c_str());
 	} else {
-		for (byte i = 1; i <= 16; i++) {
+		for (byte i = 1; i <= 15; i++) {
 			poolId = (i <= 9) ? ("P0" + String(i)) : ("P" + String(i));
 			readAndPublishSensors(poolId.c_str());
 			delay(1000);
@@ -517,7 +543,7 @@ void task2() {
 		poolId = testPoolId;
 		readAndPublishSensors(poolId.c_str());
 	} else {
-		for (byte i = 1; i <= 16; i++) {
+		for (byte i = 1; i <= 15; i++) {
 			poolId = (i <= 9) ? ("P0" + String(i)) : ("P" + String(i));
 			readAndPublishSensors(poolId.c_str());
 			delay(1000);
@@ -594,7 +620,7 @@ void read_ph(byte tank, float *phValue, float *temperatureValue) {
 	byte vRinseOut = 9;  // Default (tank 1-7)
 	byte vRinseIn = 10;  // Default (tank 1-7)
 
-	if (tank >= 8 && tank <= 15) {
+	if (tank >= 8 && tank <= 14) {
 		val = tank + 3;
 		vSample = 18;
 		vRinseOut = 19;
@@ -604,12 +630,12 @@ void read_ph(byte tank, float *phValue, float *temperatureValue) {
 	// SEQ 5: Dynamic delay based on tank position
 	unsigned long sampleWaitSec = 0;
 	switch (tank) {
-		case 1: sampleWaitSec = 6; break;
-		case 2: sampleWaitSec = 5; break;
-		case 3: sampleWaitSec = 4; break;
-		case 4: sampleWaitSec = 3; break;
-		case 5: sampleWaitSec = 2; break;
-		case 6: sampleWaitSec = 1; break;
+		case 1: sampleWaitSec = 30; break;
+		case 2: sampleWaitSec = 25; break;
+		case 3: sampleWaitSec = 20; break;
+		case 4: sampleWaitSec = 15; break;
+		case 5: sampleWaitSec = 10; break;
+		case 6: sampleWaitSec = 5; break;
 		case 7: sampleWaitSec = 0; break;  // No delay needed
 		default: sampleWaitSec = 0; break;
 	}
@@ -656,7 +682,7 @@ void read_ph(byte tank, float *phValue, float *temperatureValue) {
 	snprintf(lineBuf, sizeof(lineBuf), "V%02d -> CLOSE", vSample);
 	showLcd(header, "6/13: CLOSE SAMPLE", lineBuf, "");
 	snprintf(vLabel, sizeof(vLabel), "V%02d CLOSE:", vSample);
-	mbvWithCountdown(vSample, 0, 3, vLabel, 15);  //15sec
+	mbvWithCountdown(vSample, 0, 3, vLabel, 20);  //15sec
 
 	// SEQ 7: Read Sensor Value
 	showLcd(header, "7/13: SENSOR READING", "PROBES: pH & TEMP", "STATUS: MEASURING...");
@@ -669,14 +695,14 @@ void read_ph(byte tank, float *phValue, float *temperatureValue) {
 		if (readOk) {
 			Serial.printf("[ID 12] Temp: %.2f C | pH: %.2f\n", tempVal, phVal);
 		} else {
-			Serial.println("[ID 12] Read failed");
+			Serial.println("[ID 12] Read failed / tidak stabil");
 		}
 	} else {
 		readOk = readSensorData(node13, tempVal, phVal);
 		if (readOk) {
 			Serial.printf("[ID 13] Temp: %.2f C | pH: %.2f\n", tempVal, phVal);
 		} else {
-			Serial.println("[ID 13] Read failed");
+			Serial.println("[ID 13] Read failed / tidak stabil");
 		}
 	}
 
@@ -685,7 +711,6 @@ void read_ph(byte tank, float *phValue, float *temperatureValue) {
 		*temperatureValue = tempVal;
 		snprintf(lineBuf, sizeof(lineBuf), "pH:%.2f  T:%.1fC", *phValue, *temperatureValue);
 		showLcd(header, "7/13: READING DONE", lineBuf, "STATUS: OK");
-		beep(1);
 	} else {
 		*phValue = 0.0;
 		*temperatureValue = 0.0;
@@ -777,6 +802,8 @@ void syncNTPAndLCD() {
 		return;
 	}
 
+	ntpSynced = true;
+
 	char dateBuf[21];
 	char timeBuf[21];
 	strftime(dateBuf, sizeof(dateBuf), "Date: %d/%m/%Y    ", &timeinfo);
@@ -806,6 +833,11 @@ bool handleWiFiAndLCD() {
 			Serial.println("\nBerjaya disambungkan!");
 			Serial.print("IP Address: ");
 			Serial.println(WiFi.localIP());
+
+			// Jika semasa boot tadi WiFi gagal dan masa belum disegerak, segerak sekarang
+			if (!ntpSynced) {
+				syncNTPAndLCD();
+			}
 		}
 		return true;
 	} else {
@@ -1120,51 +1152,174 @@ void sortFloats(float *arr, int n) {
 	}
 }
 
-// Upgraded: Multi-sample with retry, range validation, and trimmed mean
+// Upgraded: Multi-sample + strict range validation + dynamic trimmed mean + stability retry
 bool readSensorData(ModbusMaster &node, float &temperature, float &ph) {
-	const int NUM_SAMPLES = 7;     // Total valid samples to collect
-	const int MAX_ATTEMPTS = 14;   // Max Modbus tries (allows retries on CRC/timeout error)
-	const int SAMPLE_DELAY_MS = 500;
+	const int NUM_SAMPLES = 9;           // Jumlah sampel sah setiap pusingan
+	const int MAX_ATTEMPTS = 18;         // Maksimum percubaan Modbus setiap pusingan
+	const int SAMPLE_DELAY_MS = 1000;    // Jarak 1 saat antara bacaan
+	const float MAX_PH_SPREAD = 0.30;    // Had beza pH yang dibenarkan (kestabilan)
+	const int MAX_STABILITY_ROUNDS = 2;  // Bilangan pusingan ulang jika bacaan belum stabil
 
 	float tempSamples[NUM_SAMPLES];
 	float phSamples[NUM_SAMPLES];
-	int validCount = 0;
 
-	for (int attempt = 0; attempt < MAX_ATTEMPTS && validCount < NUM_SAMPLES; attempt++) {
-		uint8_t result = node.readHoldingRegisters(TEMP_REGISTER, 2);
+	// Buang 1 bacaan awal (dummy read) selepas pensuisan injap
+	node.readHoldingRegisters(TEMP_REGISTER, 2);
+	delay(500);
 
-		if (result == node.ku8MBSuccess) {
-			float t = ((int16_t)node.getResponseBuffer(0)) / 100.0;
-			float p = node.getResponseBuffer(1) / 100.0;
+	for (int round = 1; round <= MAX_STABILITY_ROUNDS; round++) {
+		int validCount = 0;
 
-			// Sanity / range check (reject impossible glitch values)
-			if (p >= 0.0 && p <= 14.0 && t >= -5.0 && t <= 60.0) {
-				tempSamples[validCount] = t;
-				phSamples[validCount] = p;
-				validCount++;
+		for (int attempt = 0; attempt < MAX_ATTEMPTS && validCount < NUM_SAMPLES; attempt++) {
+			uint8_t result = node.readHoldingRegisters(TEMP_REGISTER, 2);
+
+			if (result == node.ku8MBSuccess) {
+				float t = ((int16_t)node.getResponseBuffer(0)) / 100.0;
+				float p = node.getResponseBuffer(1) / 100.0;
+
+				// Sanity / range check ketat mengikut realiti air kolam
+				if (p >= 3.0 && p <= 11.0 && t >= 15.0 && t <= 45.0) {
+					tempSamples[validCount] = t;
+					phSamples[validCount] = p;
+					validCount++;
+				} else {
+					Serial.printf("[Modbus] Sampel ditolak (di luar julat) -> pH: %.2f | T: %.2f C\n", p, t);
+				}
+			} else {
+				Serial.printf("[Modbus] Ralat bacaan (kod: 0x%02X) percubaan %d/%d\n", result, attempt + 1, MAX_ATTEMPTS);
+			}
+
+			if (validCount < NUM_SAMPLES) {
+				delay(SAMPLE_DELAY_MS);
 			}
 		}
-		delay(SAMPLE_DELAY_MS);
+
+		// Minimum 3 bacaan sah diperlukan
+		if (validCount < 3) {
+			Serial.printf("[Modbus] Pusingan %d gagal: hanya %d sampel sah diperolehi.\n", round, validCount);
+			if (round < MAX_STABILITY_ROUNDS) {
+				delay(3000);
+				continue;
+			}
+			return false;
+		}
+
+		sortFloats(tempSamples, validCount);
+		sortFloats(phSamples, validCount);
+
+		// Buang 2 kiri & 2 kanan jika validCount >= 7, selain itu buang 1 kiri & 1 kanan
+		int trimCount = (validCount >= 7) ? 2 : 1;
+		int startIdx = trimCount;
+		int endIdx = validCount - trimCount;
+
+		// Semakan kestabilan (spread check) pada sampel tengah
+		float phSpread = phSamples[endIdx - 1] - phSamples[startIdx];
+		if (phSpread <= MAX_PH_SPREAD) {
+			// Bacaan STABIL -> kira purata (trimmed mean)
+			float tempSum = 0.0, phSum = 0.0;
+			int used = 0;
+			for (int i = startIdx; i < endIdx; i++) {
+				tempSum += tempSamples[i];
+				phSum += phSamples[i];
+				used++;
+			}
+
+			temperature = tempSum / used;
+			ph = phSum / used;
+
+			Serial.printf("[Modbus] STABIL (Pusingan %d, %d sampel sah, %d diguna, spread: %.2f) -> pH: %.2f | T: %.2f C\n",
+			              round, validCount, used, phSpread, ph, temperature);
+			return true;
+		}
+
+		// Jika belum stabil, log amaran & tunggu 3 saat sebelum pusingan ulang
+		Serial.printf("[Modbus] AMARAN: Bacaan belum stabil (Pusingan %d/%d, spread pH: %.2f > %.2f)\n",
+		              round, MAX_STABILITY_ROUNDS, phSpread, MAX_PH_SPREAD);
+		if (round < MAX_STABILITY_ROUNDS) {
+			Serial.println("[Modbus] Menunggu 3 saat sebelum bacaan semula...");
+			delay(3000);
+		}
 	}
 
-	// Require at least 3 valid readings to compute a reliable result
-	if (validCount < 3) {
-		return false;
+	// Kedua-dua pusingan gagal mencapai kestabilan
+	Serial.println("[Modbus] GAGAL: Bacaan pH kekal tidak stabil selepas ulangan maksimum.");
+	return false;
+}
+
+// Fungsi buang air kolam jika pH di luar julat (6.8 - 7.2) selama 10 minit
+// Dilengkapi perlindungan sensor gagal (<= 0.0) & sensor kering (8.0 - 8.2)
+void replace_water(byte tank, float phValue) {
+	if (tank < 1 || tank > 14) return;
+
+	char header[21];
+	char lineBuf[21];
+	snprintf(header, sizeof(header), "REPLACE WATER | P%02d", tank);
+
+	// 1. Elak buang air jika bacaan sensor gagal (0.00 atau negatif)
+	if (phValue <= 0.0) {
+		Serial.printf("[P%02d] Bacaan pH tidak sah (%.2f). Abaikan replace_water.\n", tank, phValue);
+		return;
 	}
 
-	sortFloats(tempSamples, validCount);
-	sortFloats(phSamples, validCount);
-
-	// Trimmed mean: drop lowest and highest sample, average the middle ones
-	float tempSum = 0.0, phSum = 0.0;
-	int used = 0;
-	for (int i = 1; i < validCount - 1; i++) {
-		tempSum += tempSamples[i];
-		phSum += phSamples[i];
-		used++;
+	// 2. Elak buang air jika bacaan sepadan dengan sensor kering / tidak dicelup (8.0 - 8.2)
+	if (phValue >= PH_DRY_MIN && phValue <= PH_DRY_MAX) {
+		Serial.printf("[P%02d] AMARAN: pH %.2f dikesan sebagai sensor kering (%.1f-%.1f). Batal drain!\n",
+		              tank, phValue, PH_DRY_MIN, PH_DRY_MAX);
+		snprintf(lineBuf, sizeof(lineBuf), "pH:%.2f (DRY RANGE)", phValue);
+		showLcd(header, lineBuf, "CHECK WATER/PROBE!", "DRAIN CANCELLED");
+		delay(2000);
+		return;
 	}
 
-	temperature = tempSum / used;
-	ph = phSum / used;
-	return true;
+	// 3. Semak jika pH dalam julat selamat (6.8 - 7.2)
+	if (phValue >= PH_MIN_OK && phValue <= PH_MAX_OK) {
+		Serial.printf("[P%02d] pH %.2f normal (%.1f-%.1f). Tiada drain diperlukan.\n",
+		              tank, phValue, PH_MIN_OK, PH_MAX_OK);
+		return;
+	}
+
+	// Pemetaan injap mengikut kumpulan kolam (sama seperti read_ph)
+	byte val = tank;
+	byte vSample = 8;  // Default (tank 1-7)
+	if (tank >= 8 && tank <= 14) {
+		val = tank + 3;
+		vSample = 18;
+	}
+
+	char vLabel[12];
+	snprintf(lineBuf, sizeof(lineBuf), "pH:%.2f OUT OF RANGE", phValue);
+
+	Serial.printf(">>> [P%02d] pH %.2f di luar julat (%.1f-%.1f)! Memulakan drain 10 minit (V%02d, Sample V%02d)...\n",
+	              tank, phValue, PH_MIN_OK, PH_MAX_OK, val, vSample);
+
+	// 4. Buka vSample terlebih dahulu
+	showLcd(header, lineBuf, "OPENING vSample...", "");
+	snprintf(vLabel, sizeof(vLabel), "V%02d OPEN:", vSample);
+	mbvWithCountdown(vSample, 1, 3, vLabel);
+
+	// 5. Buka injap kolam (val)
+	showLcd(header, lineBuf, "OPENING VALVE...", "");
+	snprintf(vLabel, sizeof(vLabel), "V%02d OPEN:", val);
+	mbvWithCountdown(val, 1, 3, vLabel);
+
+	// 6. Tunggu 10 minit untuk buang air
+	showLcd(header, lineBuf, "STATUS: DRAINING...", "");
+	countdownLcd(3, "DRAIN LEFT:", T_REPLACE_WATER_SEC);
+
+	// 7. Tutup semula injap kolam (val) & tunggu 30 saat untuk kosongkan saluran paip
+	showLcd(header, lineBuf, "CLOSING VALVE...", "");
+	snprintf(vLabel, sizeof(vLabel), "V%02d CLOSE:", val);
+	mbvWithCountdown(val, 0, 3, vLabel);
+
+	showLcd(header, lineBuf, "FLUSHING PIPE...", "");
+	countdownLcd(3, "PIPE WAIT:", T_PIPE_DRAIN_SEC);
+
+	// 8. Tutup semula vSample
+	showLcd(header, lineBuf, "CLOSING vSample...", "");
+	snprintf(vLabel, sizeof(vLabel), "V%02d CLOSE:", vSample);
+	mbvWithCountdown(vSample, 0, 3, vLabel);
+
+	showLcd(header, "DRAIN COMPLETE", "VALVES CLOSED", "STATUS: STANDBY");
+	Serial.printf(">>> [P%02d] replace_water selesai.\n", tank);
+	delay(1500);
 }
