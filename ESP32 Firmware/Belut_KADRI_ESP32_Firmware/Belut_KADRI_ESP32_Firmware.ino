@@ -1,6 +1,3 @@
-//T=10 minute
-//ph ok 6.8-7.2
-
 #include "Arduino.h"
 #include "PCF8575.h"
 #include <LiquidCrystal_I2C.h>  // by Frank de Brabander ver 1.1.2
@@ -220,6 +217,9 @@ void setup() {
 	for (byte i = 0; i <= 15; i++) pcf1.digitalWrite(PIN[i], RELAY_OFF);
 	for (byte i = 0; i <= 15; i++) pcf2.digitalWrite(PIN[i], RELAY_OFF);
 	for (byte i = 0; i <= 15; i++) pcf3.digitalWrite(PIN[i], RELAY_OFF);
+	
+	//init mbv state 
+	active_sys_auto();
 
 	//init sensor protocol
 	initModbus();
@@ -525,7 +525,7 @@ void task1() {
 		poolId = testPoolId;
 		readAndPublishSensors(poolId.c_str());
 	} else {
-		for (byte i = 1; i <= 15; i++) {
+		for (byte i = 1; i <= 7; i++) {  //7 half, 14 full
 			poolId = (i <= 9) ? ("P0" + String(i)) : ("P" + String(i));
 			readAndPublishSensors(poolId.c_str());
 			delay(1000);
@@ -543,7 +543,7 @@ void task2() {
 		poolId = testPoolId;
 		readAndPublishSensors(poolId.c_str());
 	} else {
-		for (byte i = 1; i <= 15; i++) {
+		for (byte i = 1; i <= 7; i++) {  //7 half , 14 full
 			poolId = (i <= 9) ? ("P0" + String(i)) : ("P" + String(i));
 			readAndPublishSensors(poolId.c_str());
 			delay(1000);
@@ -920,33 +920,33 @@ void loadMbvStates() {
 void applySystemValveProfile(const char *modeTitle, const char *warningLine2, const byte targetStates[20]) {
 	const byte TOTAL_MBV = 20;
 
-	// 1. Safety warning on LCD & Serial Monitor
-	showLcd("!! SAFETY WARNING !!", warningLine2, "TYPE 'OK' ON SERIAL", "TO START SEQUENCE");
-	Serial.println(F("========================================"));
-	Serial.printf("MODE: %s\n", modeTitle);
-	Serial.printf("WARNING: %s\n", warningLine2);
-	Serial.println(F("Type 'OK' in Serial Monitor to execute."));
-	Serial.println(F("========================================"));
+	// // 1. Safety warning on LCD & Serial Monitor
+	// showLcd("!! SAFETY WARNING !!", warningLine2, "TYPE 'OK' ON SERIAL", "TO START SEQUENCE");
+	// Serial.println(F("========================================"));
+	// Serial.printf("MODE: %s\n", modeTitle);
+	// Serial.printf("WARNING: %s\n", warningLine2);
+	// Serial.println(F("Type 'OK' in Serial Monitor to execute."));
+	// Serial.println(F("========================================"));
 
-	// Clear old Serial buffer before waiting
-	while (Serial.available() > 0) Serial.read();
+	// // Clear old Serial buffer before waiting
+	// while (Serial.available() > 0) Serial.read();
 
-	// 2. Wait for user to type "OK"
-	while (true) {
-		if (Serial.available() > 0) {
-			String input = Serial.readStringUntil('\n');
-			input.trim();
-			input.toUpperCase();
+	// // 2. Wait for user to type "OK"
+	// while (true) {
+	// 	if (Serial.available() > 0) {
+	// 		String input = Serial.readStringUntil('\n');
+	// 		input.trim();
+	// 		input.toUpperCase();
 
-			if (input == "OK") {
-				Serial.printf(">>> 'OK' received. Starting %s...\n", modeTitle);
-				break;
-			} else if (input.length() > 0) {
-				Serial.println(F("Invalid input. Please type 'OK' to proceed."));
-			}
-		}
-		yield();  // Prevent ESP32 WDT reset
-	}
+	// 		if (input == "OK") {
+	// 			Serial.printf(">>> 'OK' received. Starting %s...\n", modeTitle);
+	// 			break;
+	// 		} else if (input.length() > 0) {
+	// 			Serial.println(F("Invalid input. Please type 'OK' to proceed."));
+	// 		}
+	// 	}
+	// 	yield();  // Prevent ESP32 WDT reset
+	// }
 
 	// 3. Execute SEQ 1 -> 20 with LCD progress & live countdown
 	char progressBuf[21];
