@@ -1,0 +1,1407 @@
+[
+    {
+        "id": "51a017c7ccad2af1",
+        "type": "tab",
+        "label": "Flow 3",
+        "disabled": false,
+        "info": "",
+        "env": []
+    },
+    {
+        "id": "2aac2be5fcd67ba1",
+        "type": "mqtt in",
+        "z": "51a017c7ccad2af1",
+        "name": "MQTT In",
+        "topic": "eelfarm/+/+/+/value",
+        "qos": "0",
+        "datatype": "json",
+        "broker": "020a1c3724787a5f",
+        "nl": false,
+        "rap": true,
+        "rh": 0,
+        "inputs": 0,
+        "x": 120,
+        "y": 60,
+        "wires": [
+            [
+                "7c803fd977816c5b"
+            ]
+        ]
+    },
+    {
+        "id": "dd33ca178d719e87",
+        "type": "function",
+        "z": "51a017c7ccad2af1",
+        "name": "Parse MQTT Topic",
+        "func": "// ============================================================\n// BELUT KADRI - MQTT Telemetry Parser\n// MQTT Topic:\n// eelfarm/{community_id}/{pond_id}/{device}/{type}\n//\n// Contoh:\n// eelfarm/K01/P03/ph/value\n//\n// Payload:\n// {\"val\": 6.8}\n// atau\n// {\"value\": 6.8}\n// ============================================================\n\n// 1. Semak dan pecahkan MQTT topic\nconst topicParts = msg.topic.split('/');\n\nif (topicParts.length !== 5) {\n    node.warn(\"MQTT topic tidak sah: \" + msg.topic);\n    return null;\n}\n\n// Format:\n// [0] eelfarm\n// [1] community_id\n// [2] pond_id\n// [3] device\n// [4] type\n\nconst root       = topicParts[0];\nconst communityId = topicParts[1];\nconst pondId      = topicParts[2];\nconst device      = topicParts[3];\nconst msgType     = topicParts[4];\n\n\n// 2. Pastikan root topic adalah eelfarm\nif (root !== \"eelfarm\") {\n    node.warn(\"Root MQTT topic tidak sah: \" + root);\n    return null;\n}\n\n\n// 3. Telemetry sahaja\n// cmd tidak boleh masuk ke flow telemetry\nif (msgType === \"cmd\") {\n    return null;\n}\n\n\n// 4. Pastikan parameter penting tidak kosong\nif (!communityId || !pondId || !device || !msgType) {\n    node.warn(\"MQTT topic mempunyai parameter kosong: \" + msg.topic);\n    return null;\n}\n\n\n// 5. Dapatkan nilai daripada payload\nlet rawVal = null;\n\nif (msg.payload !== null && typeof msg.payload === 'object') {\n\n    // Sokong kedua-dua format:\n    // {\"value\": 6.8}\n    // {\"val\": 6.8}\n\n    if (msg.payload.value !== undefined) {\n        rawVal = msg.payload.value;\n\n    } else if (msg.payload.val !== undefined) {\n        rawVal = msg.payload.val;\n    }\n\n} else {\n\n    // Sokong payload terus:\n    // 6.8\n    rawVal = msg.payload;\n}\n\n\n// 6. Tukarkan kepada nombor\nconst sensorValue = parseFloat(rawVal);\n\nif (isNaN(sensorValue)) {\n    node.warn(\n        \"Nilai sensor tidak sah. Topic: \" +\n        msg.topic +\n        \" Payload: \" +\n        JSON.stringify(msg.payload)\n    );\n\n    return null;\n}\n\n\n// ============================================================\n// 7. Sediakan data untuk InfluxDB\n//\n// Measurement:\n//     telemetry\n//\n// Field:\n//     value\n//\n// Tags:\n//     community_id\n//     pond_id\n//     device\n//     type\n// ============================================================\n\nmsg.measurement = \"telemetry\";\n\nmsg.payload = [\n    {\n        value: sensorValue\n    },\n    {\n        community_id: communityId,\n        pond_id: pondId,\n        device: device,\n        type: msgType\n    }\n];\n\n\n// 8. Simpan maklumat asal untuk debugging / Node-RED\nmsg.community_id = communityId;\nmsg.pond_id = pondId;\nmsg.device = device;\nmsg.msg_type = msgType;\nmsg.sensor_value = sensorValue;\n\n\n// 9. Pulangkan message ke InfluxDB Out\nreturn msg;",
+        "outputs": 1,
+        "timeout": 0,
+        "noerr": 0,
+        "initialize": "",
+        "finalize": "",
+        "libs": [],
+        "x": 430,
+        "y": 60,
+        "wires": [
+            [
+                "db519d025314c824",
+                "9d4909c9197ee7b0"
+            ]
+        ]
+    },
+    {
+        "id": "db519d025314c824",
+        "type": "influxdb out",
+        "z": "51a017c7ccad2af1",
+        "influxdb": "98ec9b0b13dbeb64",
+        "name": "InfluxDB Out",
+        "measurement": "",
+        "precision": "",
+        "retentionPolicy": "",
+        "database": "database",
+        "precisionV18FluxV20": "ms",
+        "retentionPolicyV18Flux": "",
+        "org": "my-organisation",
+        "bucket": "iot-sensors",
+        "x": 630,
+        "y": 60,
+        "wires": []
+    },
+    {
+        "id": "9d4909c9197ee7b0",
+        "type": "debug",
+        "z": "51a017c7ccad2af1",
+        "name": "debug 1",
+        "active": true,
+        "tosidebar": true,
+        "console": false,
+        "tostatus": false,
+        "complete": "payload",
+        "targetType": "msg",
+        "statusVal": "",
+        "statusType": "auto",
+        "x": 620,
+        "y": 100,
+        "wires": []
+    },
+    {
+        "id": "7c803fd977816c5b",
+        "type": "json",
+        "z": "51a017c7ccad2af1",
+        "name": "",
+        "property": "payload",
+        "action": "obj",
+        "pretty": false,
+        "x": 270,
+        "y": 60,
+        "wires": [
+            [
+                "dd33ca178d719e87"
+            ]
+        ]
+    },
+    {
+        "id": "d1a095062c0c506a",
+        "type": "http in",
+        "z": "51a017c7ccad2af1",
+        "name": "API Login POST",
+        "url": "/api/login",
+        "method": "post",
+        "upload": false,
+        "skipBodyParsing": false,
+        "swaggerDoc": "",
+        "x": 120,
+        "y": 280,
+        "wires": [
+            [
+                "c521a88cb25cb390"
+            ]
+        ]
+    },
+    {
+        "id": "c521a88cb25cb390",
+        "type": "function",
+        "z": "51a017c7ccad2af1",
+        "name": "Sedia Parameter SQL",
+        "func": "const username = msg.req.body.username;\n\n// Query MySQL\nmsg.topic = \"SELECT * FROM users WHERE username = ? AND is_active = 1\";\nmsg.payload = [username];\n\n// Simpan password sementara untuk bcrypt\nmsg.reqPassword = msg.req.body.password;\n\nreturn msg;",
+        "outputs": 1,
+        "timeout": "",
+        "noerr": 0,
+        "initialize": "",
+        "finalize": "",
+        "libs": [],
+        "x": 320,
+        "y": 280,
+        "wires": [
+            [
+                "730fa6d7c0b5f015"
+            ]
+        ]
+    },
+    {
+        "id": "730fa6d7c0b5f015",
+        "type": "mysql",
+        "z": "51a017c7ccad2af1",
+        "mydb": "mysql_config",
+        "name": "Semak MySQL",
+        "x": 520,
+        "y": 280,
+        "wires": [
+            [
+                "73d5bf19459163a8"
+            ]
+        ]
+    },
+    {
+        "id": "73d5bf19459163a8",
+        "type": "function",
+        "z": "51a017c7ccad2af1",
+        "name": "Sedia untuk Bcrypt",
+        "func": "const dbResult = msg.payload;\n\nif (dbResult && dbResult.length > 0) {\n    const user = dbResult[0];\n    \n    // Simpan profil pengguna untuk rujukan selepas bcrypt berjaya\n    msg.userProfile = user;\n    \n    // Format khas untuk node bcrypt:\n    // msg.payload = Teks kata laluan (Plain-text) dari POST request\n    // msg.hash = Hash dari MySQL\n    // Kita gunakan .trim() untuk membuang 'space' terselindung (jika ada)\n    msg.payload = msg.reqPassword.trim();\n    msg.hash = user.password_hash.trim();\n    \n    return [msg, null];\n} else {\n    // Jika pengguna tiada atau is_active = 0\n    msg.statusCode = 401;\n    msg.payload = { error: \"Pengguna tidak wujud atau tidak aktif.\" };\n    return [null, msg];\n}",
+        "outputs": 2,
+        "timeout": "",
+        "noerr": 0,
+        "initialize": "",
+        "finalize": "",
+        "libs": [],
+        "x": 710,
+        "y": 280,
+        "wires": [
+            [
+                "78a1490f947bd0be"
+            ],
+            [
+                "1ac7a91a1695db67"
+            ]
+        ]
+    },
+    {
+        "id": "78a1490f947bd0be",
+        "type": "bcrypt",
+        "z": "51a017c7ccad2af1",
+        "name": "",
+        "action": "verify",
+        "field": "payload",
+        "hash": "hash",
+        "target": "",
+        "assignment": "replace",
+        "match": "match",
+        "outputs": 1,
+        "rounds": "10",
+        "x": 720,
+        "y": 200,
+        "wires": [
+            [
+                "0fe3686821be6248"
+            ]
+        ]
+    },
+    {
+        "id": "0fe3686821be6248",
+        "type": "function",
+        "z": "51a017c7ccad2af1",
+        "name": "Semak & Sedia JWT",
+        "func": "let isMatch = false;\n\n// 1. Semak padanan jawapan daripada nod Bcrypt\nif (msg.payload === true || msg.match === true || msg.isValid === true) {\n    isMatch = true;\n} else if (typeof msg.payload === 'object' && (msg.payload.match === true || msg.payload.result === true || msg.payload.isValid === true)) {\n    isMatch = true;\n}\n\nif (isMatch) {\n    const user = msg.userProfile;\n    \n    const jwtSub = (user.community_id && user.community_id.trim() !== \"\") ? user.community_id.trim() : user.username;\n\n    // 2. Sediakan Claims untuk ditandatangani oleh nod JWT Sign\n    msg.payload = {\n        sub: jwtSub,               \n        role: user.role,           \n        community_id: user.community_id,\n        username: user.username\n    };\n    \n    // =======================================================\n    // KITA SIMPAN COMMUNITY_ID DALAM MSG.TOPIC (DIJAMIN SELAMAT)\n    // =======================================================\n    msg.topic = user.community_id; \n    \n    return [msg, null];\n} else {\n    // 3. Jika kata laluan tidak sepadan\n    msg.statusCode = 401;\n    msg.payload = { \n        success: false,\n        error: \"Kata laluan tidak sah.\" \n    };\n    return [null, msg];\n}",
+        "outputs": 2,
+        "timeout": "",
+        "noerr": 0,
+        "initialize": "",
+        "finalize": "",
+        "libs": [],
+        "x": 900,
+        "y": 200,
+        "wires": [
+            [
+                "c9b90b7b3b75ca90"
+            ],
+            [
+                "1ac7a91a1695db67"
+            ]
+        ]
+    },
+    {
+        "id": "c9b90b7b3b75ca90",
+        "type": "jwt sign",
+        "z": "51a017c7ccad2af1",
+        "name": "Sign JWT (RS256)",
+        "alg": "RS256",
+        "exp": "1d",
+        "jwkurl": "",
+        "jwkkid": "",
+        "secret": "",
+        "key": "/data/private.pem",
+        "signvar": "payload",
+        "storetoken": "payload",
+        "x": 1130,
+        "y": 180,
+        "wires": [
+            [
+                "234922596aa91304"
+            ]
+        ]
+    },
+    {
+        "id": "1ac7a91a1695db67",
+        "type": "http response",
+        "z": "51a017c7ccad2af1",
+        "name": "HTTP Response",
+        "statusCode": "",
+        "headers": {},
+        "x": 970,
+        "y": 380,
+        "wires": []
+    },
+    {
+        "id": "1bae9945eb36d834",
+        "type": "http in",
+        "z": "51a017c7ccad2af1",
+        "name": "Halaman UI Login",
+        "url": "/login",
+        "method": "get",
+        "upload": false,
+        "skipBodyParsing": false,
+        "swaggerDoc": "",
+        "x": 130,
+        "y": 700,
+        "wires": [
+            [
+                "0a85ba5f480826d5"
+            ]
+        ]
+    },
+    {
+        "id": "0a85ba5f480826d5",
+        "type": "template",
+        "z": "51a017c7ccad2af1",
+        "name": "Template HTML & CSS",
+        "field": "payload",
+        "fieldType": "msg",
+        "format": "html",
+        "syntax": "mustache",
+        "template": "<!DOCTYPE html>\n<html lang=\"ms\">\n\n<head>\n    <meta charset=\"UTF-8\">\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\">\n    <title>Belut KADRI - Log Masuk</title>\n    <link href=\"https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css\" rel=\"stylesheet\">\n    <style>\n        body {\n            background: #0f172a;\n            color: #f8fafc;\n            height: 100vh;\n            display: flex;\n            align-items: center;\n            justify-content: center;\n            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;\n        }\n\n        .card-login {\n            background: #1e293b;\n            border: 1px solid #334155;\n            border-radius: 12px;\n            width: 100%;\n            max-width: 400px;\n            box-shadow: 0 10px 25px rgba(0, 0, 0, 0.5);\n        }\n\n        .btn-success-custom {\n            background-color: #10b981;\n            border: none;\n        }\n\n        .btn-success-custom:hover {\n            background-color: #059669;\n        }\n\n        .form-control {\n            background-color: #0f172a;\n            border: 1px solid #334155;\n            color: #ffffff;\n        }\n\n        .form-control:focus {\n            background-color: #0f172a;\n            color: #ffffff;\n            border-color: #10b981;\n            box-shadow: 0 0 0 0.25rem rgba(16, 185, 129, 0.25);\n        }\n\n        .forgot-password-text {\n            color: #94a3b8;\n            font-size: 0.85rem;\n        }\n    </style>\n</head>\n\n<body>\n    <div class=\"card card-login p-4\">\n        <div class=\"text-center mb-4\">\n            <h3 class=\"fw-bold text-success mb-1\">BELUT KADRI</h3>\n            <p class=\"text-secondary small\">Sistem Pemantauan Multi-Tenant IoT</p>\n        </div>\n\n        <div id=\"alertBox\" class=\"alert alert-danger d-none small text-center\" role=\"alert\"></div>\n\n        <form id=\"loginForm\">\n            <div class=\"mb-3\">\n                <label class=\"form-label text-secondary small fw-semibold\">NAMA PENGGUNA</label>\n                <input type=\"text\" id=\"username\" class=\"form-control py-2\" placeholder=\"Masukkan username\" required>\n            </div>\n            <div class=\"mb-4\">\n                <label class=\"form-label text-secondary small fw-semibold\">KATA LALUAN</label>\n                <input type=\"password\" id=\"password\" class=\"form-control py-2\" placeholder=\"Masukkan kata laluan\" required>\n            </div>\n            <button type=\"submit\" id=\"btnLogin\" class=\"btn btn-success-custom text-white w-100 py-2 fw-semibold\">LOG MASUK</button>\n        </form>\n\n        <!-- Bahagian Tambahan Lupa Kata Laluan -->\n        <div class=\"text-center mt-4\">\n            <p class=\"forgot-password-text mb-0\">Lupa kata laluan? Sila hubungi Admin Komuniti anda.</p>\n        </div>\n    </div>\n\n    <script>\n        document.getElementById('loginForm').addEventListener('submit', async (e) => {\n            e.preventDefault();\n            const alertBox = document.getElementById('alertBox');\n            const btnLogin = document.getElementById('btnLogin');\n            \n            alertBox.classList.add('d-none');\n            btnLogin.disabled = true;\n            btnLogin.innerText = 'Sila tunggu...';\n\n            const usernameInput = document.getElementById('username').value;\n            const passwordInput = document.getElementById('password').value;\n\n            try {\n                const response = await fetch('/api/login', {\n                    method: 'POST',\n                    headers: { 'Content-Type': 'application/json' },\n                    body: JSON.stringify({ username: usernameInput, password: passwordInput })\n                });\n\n                const data = await response.json();\n\n                if (response.ok && data.success) {\n                    localStorage.setItem('auth_token', data.token);\n                    window.location.href = data.redirectUrl;\n                } else {\n                    alertBox.textContent = data.error || data.message || 'Log masuk gagal. Sila semak semula.';\n                    alertBox.classList.remove('d-none');\n                    btnLogin.disabled = false;\n                    btnLogin.innerText = 'LOG MASUK';\n                }\n            } catch (err) {\n                alertBox.textContent = 'Ralat sambungan: ' + err.message;\n                alertBox.classList.remove('d-none');\n                btnLogin.disabled = false;\n                btnLogin.innerText = 'LOG MASUK';\n            }\n        });\n    </script>\n</body>\n\n</html>",
+        "output": "str",
+        "x": 360,
+        "y": 700,
+        "wires": [
+            [
+                "b1013ef23ee3290a"
+            ]
+        ]
+    },
+    {
+        "id": "b1013ef23ee3290a",
+        "type": "http response",
+        "z": "51a017c7ccad2af1",
+        "name": "Paparan Web",
+        "statusCode": "",
+        "headers": {
+            "Content-Type": "text/html"
+        },
+        "x": 580,
+        "y": 700,
+        "wires": []
+    },
+    {
+        "id": "55e9528d289fd3cb",
+        "type": "debug",
+        "z": "51a017c7ccad2af1",
+        "name": "debug 2",
+        "active": true,
+        "tosidebar": true,
+        "console": false,
+        "tostatus": false,
+        "complete": "false",
+        "statusVal": "",
+        "statusType": "auto",
+        "x": 1360,
+        "y": 280,
+        "wires": []
+    },
+    {
+        "id": "234922596aa91304",
+        "type": "function",
+        "z": "51a017c7ccad2af1",
+        "name": "Redirect Ikut Role",
+        "func": "const token = msg.payload;\nconst user = msg.userProfile;\n\nmsg.statusCode = 200;\nmsg.headers = {\n    \"Content-Type\": \"application/json\"\n};\n\n// Default redirect untuk Community Admin / Viewer\nlet targetUrl = \"/dashboard\"; \n\n// Asingkan redirect jika role adalah SUPER_ADMIN\nif (user && user.role === 'SUPER_ADMIN') {\n    targetUrl = \"/superadmin\";\n}\n\n// Return the token to the browser so it can be saved in localStorage\nmsg.payload = {\n    success: true,\n    token: token, \n    redirectUrl: targetUrl\n};\n\nreturn msg;",
+        "outputs": 1,
+        "timeout": 0,
+        "noerr": 0,
+        "initialize": "",
+        "finalize": "",
+        "libs": [],
+        "x": 1150,
+        "y": 280,
+        "wires": [
+            [
+                "1ac7a91a1695db67",
+                "55e9528d289fd3cb"
+            ]
+        ]
+    },
+    {
+        "id": "0bf15a836d7a5818",
+        "type": "http in",
+        "z": "51a017c7ccad2af1",
+        "name": "Halaman UI Super Admin",
+        "url": "/superadmin",
+        "method": "get",
+        "upload": false,
+        "skipBodyParsing": false,
+        "swaggerDoc": "",
+        "x": 210,
+        "y": 1020,
+        "wires": [
+            [
+                "cd2890410f8a458c"
+            ]
+        ]
+    },
+    {
+        "id": "15b480fc606d7bff",
+        "type": "http response",
+        "z": "51a017c7ccad2af1",
+        "name": "Paparan Super Admin",
+        "statusCode": "",
+        "headers": {
+            "Content-Type": "text/html"
+        },
+        "x": 740,
+        "y": 1020,
+        "wires": []
+    },
+    {
+        "id": "dbc1195e4903b14e",
+        "type": "http in",
+        "z": "51a017c7ccad2af1",
+        "name": "GET /api/users",
+        "url": "/api/users",
+        "method": "get",
+        "upload": false,
+        "swaggerDoc": "",
+        "x": 180,
+        "y": 1080,
+        "wires": [
+            [
+                "247f4e93c4c7b26b"
+            ]
+        ]
+    },
+    {
+        "id": "247f4e93c4c7b26b",
+        "type": "function",
+        "z": "51a017c7ccad2af1",
+        "name": "Query SELECT",
+        "func": "msg.topic = \"SELECT id, username, email, full_name, role, community_id, is_active FROM users ORDER BY id DESC\";\nreturn msg;",
+        "outputs": 1,
+        "x": 380,
+        "y": 1080,
+        "wires": [
+            [
+                "fcf65ddae09a2247"
+            ]
+        ]
+    },
+    {
+        "id": "fcf65ddae09a2247",
+        "type": "mysql",
+        "z": "51a017c7ccad2af1",
+        "mydb": "mysql_config",
+        "name": "MySQL DB",
+        "x": 560,
+        "y": 1080,
+        "wires": [
+            [
+                "4b24fcd81a937a96"
+            ]
+        ]
+    },
+    {
+        "id": "4b24fcd81a937a96",
+        "type": "function",
+        "z": "51a017c7ccad2af1",
+        "name": "Format JSON",
+        "func": "msg.payload = { success: true, data: msg.payload };\nreturn msg;",
+        "outputs": 1,
+        "x": 740,
+        "y": 1080,
+        "wires": [
+            [
+                "8baf8d71a4ee4b5d"
+            ]
+        ]
+    },
+    {
+        "id": "8baf8d71a4ee4b5d",
+        "type": "http response",
+        "z": "51a017c7ccad2af1",
+        "name": "Res 200",
+        "statusCode": "200",
+        "headers": {},
+        "x": 920,
+        "y": 1080,
+        "wires": []
+    },
+    {
+        "id": "499494c2065fa45d",
+        "type": "http in",
+        "z": "51a017c7ccad2af1",
+        "name": "POST /api/users",
+        "url": "/api/users",
+        "method": "post",
+        "upload": false,
+        "swaggerDoc": "",
+        "x": 180,
+        "y": 1140,
+        "wires": [
+            [
+                "201b787eec7695d4"
+            ]
+        ]
+    },
+    {
+        "id": "201b787eec7695d4",
+        "type": "function",
+        "z": "51a017c7ccad2af1",
+        "name": "Sedia Password",
+        "func": "msg.userData = msg.req.body;\n// Ambil password dari body, default 'password123' jika tiada\nmsg.payload = msg.req.body.password || 'password123'; \nreturn msg;",
+        "outputs": 1,
+        "x": 380,
+        "y": 1140,
+        "wires": [
+            [
+                "c3585c27102b2d5f"
+            ]
+        ]
+    },
+    {
+        "id": "c3585c27102b2d5f",
+        "type": "bcrypt",
+        "z": "51a017c7ccad2af1",
+        "name": "Hash Password",
+        "action": "encrypt",
+        "field": "payload",
+        "outputs": 1,
+        "rounds": "10",
+        "x": 560,
+        "y": 1140,
+        "wires": [
+            [
+                "46c376f26c527a01"
+            ]
+        ]
+    },
+    {
+        "id": "46c376f26c527a01",
+        "type": "function",
+        "z": "51a017c7ccad2af1",
+        "name": "Query INSERT",
+        "func": "const d = msg.userData;\nconst hash = msg.payload;\nmsg.topic = \"INSERT INTO users (username, email, password_hash, full_name, role, community_id, is_active) VALUES (?, ?, ?, ?, ?, ?, 1)\";\nmsg.payload = [d.username, d.email, hash, d.full_name, d.role, d.community_id || null];\nreturn msg;",
+        "outputs": 1,
+        "x": 740,
+        "y": 1140,
+        "wires": [
+            [
+                "84d9c77152b08cda"
+            ]
+        ]
+    },
+    {
+        "id": "84d9c77152b08cda",
+        "type": "mysql",
+        "z": "51a017c7ccad2af1",
+        "mydb": "mysql_config",
+        "name": "MySQL DB",
+        "x": 920,
+        "y": 1140,
+        "wires": [
+            [
+                "79a3ac7c848e3668"
+            ]
+        ]
+    },
+    {
+        "id": "79a3ac7c848e3668",
+        "type": "function",
+        "z": "51a017c7ccad2af1",
+        "name": "Format JSON",
+        "func": "msg.payload = { success: true, message: \"Pengguna ditambah.\" };\nreturn msg;",
+        "outputs": 1,
+        "x": 1080,
+        "y": 1140,
+        "wires": [
+            [
+                "b9fe0e7a4558c275"
+            ]
+        ]
+    },
+    {
+        "id": "b9fe0e7a4558c275",
+        "type": "http response",
+        "z": "51a017c7ccad2af1",
+        "name": "Res 200",
+        "statusCode": "200",
+        "headers": {},
+        "x": 1240,
+        "y": 1140,
+        "wires": []
+    },
+    {
+        "id": "e34d3d756d2b1f2d",
+        "type": "http in",
+        "z": "51a017c7ccad2af1",
+        "name": "DELETE /api/users/:id",
+        "url": "/api/users/:id",
+        "method": "delete",
+        "upload": false,
+        "swaggerDoc": "",
+        "x": 200,
+        "y": 1200,
+        "wires": [
+            [
+                "e13af9e300bc20c0"
+            ]
+        ]
+    },
+    {
+        "id": "e13af9e300bc20c0",
+        "type": "function",
+        "z": "51a017c7ccad2af1",
+        "name": "Query DELETE",
+        "func": "msg.topic = \"DELETE FROM users WHERE id = ?\";\nmsg.payload = [msg.req.params.id];\nreturn msg;",
+        "outputs": 1,
+        "x": 420,
+        "y": 1200,
+        "wires": [
+            [
+                "ac109beaa993e91b"
+            ]
+        ]
+    },
+    {
+        "id": "ac109beaa993e91b",
+        "type": "mysql",
+        "z": "51a017c7ccad2af1",
+        "mydb": "mysql_config",
+        "name": "MySQL DB",
+        "x": 600,
+        "y": 1200,
+        "wires": [
+            [
+                "23548e0c7b72af76"
+            ]
+        ]
+    },
+    {
+        "id": "23548e0c7b72af76",
+        "type": "function",
+        "z": "51a017c7ccad2af1",
+        "name": "Format JSON",
+        "func": "msg.payload = { success: true, message: \"Pengguna dipadam.\" };\nreturn msg;",
+        "outputs": 1,
+        "x": 780,
+        "y": 1200,
+        "wires": [
+            [
+                "7602b60f9c8b8ca8"
+            ]
+        ]
+    },
+    {
+        "id": "7602b60f9c8b8ca8",
+        "type": "http response",
+        "z": "51a017c7ccad2af1",
+        "name": "Res 200",
+        "statusCode": "200",
+        "headers": {},
+        "x": 940,
+        "y": 1200,
+        "wires": []
+    },
+    {
+        "id": "4340bf3b9c1a90b5",
+        "type": "http in",
+        "z": "51a017c7ccad2af1",
+        "name": "PUT /api/users/:id",
+        "url": "/api/users/:id",
+        "method": "put",
+        "upload": false,
+        "swaggerDoc": "",
+        "x": 190,
+        "y": 1260,
+        "wires": [
+            [
+                "68834e55cca9b301"
+            ]
+        ]
+    },
+    {
+        "id": "68834e55cca9b301",
+        "type": "function",
+        "z": "51a017c7ccad2af1",
+        "name": "Query UPDATE",
+        "func": "const d = msg.req.body;\nmsg.topic = \"UPDATE users SET full_name=?, email=?, role=?, community_id=?, is_active=? WHERE id=?\";\nmsg.payload = [d.full_name, d.email, d.role, d.community_id || null, d.is_active, msg.req.params.id];\nreturn msg;",
+        "outputs": 1,
+        "x": 420,
+        "y": 1260,
+        "wires": [
+            [
+                "e9b38d1e417154fa"
+            ]
+        ]
+    },
+    {
+        "id": "e9b38d1e417154fa",
+        "type": "mysql",
+        "z": "51a017c7ccad2af1",
+        "mydb": "mysql_config",
+        "name": "MySQL DB",
+        "x": 600,
+        "y": 1260,
+        "wires": [
+            [
+                "6e0be6a33ad88b58"
+            ]
+        ]
+    },
+    {
+        "id": "6e0be6a33ad88b58",
+        "type": "function",
+        "z": "51a017c7ccad2af1",
+        "name": "Format JSON",
+        "func": "msg.payload = { success: true, message: \"Pengguna dikemaskini.\" };\nreturn msg;",
+        "outputs": 1,
+        "x": 780,
+        "y": 1260,
+        "wires": [
+            [
+                "8d9c8791d0878388"
+            ]
+        ]
+    },
+    {
+        "id": "8d9c8791d0878388",
+        "type": "http response",
+        "z": "51a017c7ccad2af1",
+        "name": "Res 200",
+        "statusCode": "200",
+        "headers": {},
+        "x": 940,
+        "y": 1260,
+        "wires": []
+    },
+    {
+        "id": "cd2890410f8a458c",
+        "type": "template",
+        "z": "51a017c7ccad2af1",
+        "name": "Template Super Admin (CRUD)",
+        "field": "payload",
+        "fieldType": "msg",
+        "format": "html",
+        "syntax": "mustache",
+        "template": "<!DOCTYPE html>\n<html lang=\"ms\">\n<head>\n    <meta charset=\"UTF-8\">\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\">\n    <title>Super Admin - Belut KADRI</title>\n    <link href=\"https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css\" rel=\"stylesheet\">\n    <link rel=\"stylesheet\" href=\"https://cdn.jsdelivr.net/npm/bootstrap-icons@1.10.5/font/bootstrap-icons.css\">\n    <style>\n        body { background: #f1f5f9; font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; }\n        .sidebar { min-height: 100vh; background: #1e293b; color: #f8fafc; }\n        .sidebar a { color: #cbd5e1; text-decoration: none; padding: 12px 20px; display: block; transition: 0.3s; cursor: pointer; }\n        .sidebar a:hover, .sidebar a.active { background: #334155; color: #10b981; border-left: 4px solid #10b981; }\n        .topbar { background: #ffffff; border-bottom: 1px solid #e2e8f0; }\n    </style>\n</head>\n<body>\n    <div class=\"d-flex\">\n        <!-- Sidebar -->\n        <div class=\"sidebar\" style=\"width: 250px;\">\n            <div class=\"p-4 text-center border-bottom border-secondary\">\n                <h4 class=\"fw-bold text-success m-0\">KADRI ADMIN</h4>\n            </div>\n            <div class=\"mt-3\">\n                <a id=\"navUsers\" class=\"active\" onclick=\"switchTab('users')\"><i class=\"bi bi-people me-2\"></i> Pengurusan Pengguna</a>\n                <a id=\"navCommunities\" onclick=\"switchTab('communities')\"><i class=\"bi bi-house-door me-2\"></i> Pengurusan Komuniti</a>\n            </div>\n        </div>\n\n        <!-- Main Content -->\n        <div class=\"flex-grow-1\">\n            <!-- Topbar -->\n            <div class=\"topbar d-flex justify-content-between align-items-center p-3 px-4\">\n                <h5 class=\"m-0 text-dark fw-bold\">Sistem Kawalan Pusat</h5>\n                <div>\n                    <span class=\"me-3 text-secondary\">Super Admin: <strong id=\"userName\"></strong></span>\n                    <button class=\"btn btn-outline-danger btn-sm\" onclick=\"logout()\">Log Keluar</button>\n                </div>\n            </div>\n\n            <!-- TAB PENGGUNA -->\n            <div id=\"sectionUsers\" class=\"p-4\">\n                <div class=\"d-flex justify-content-between align-items-center mb-4\">\n                    <h4>Senarai Pengguna Sistem</h4>\n                    <button class=\"btn btn-success\" onclick=\"bukaModalTambahUser()\"><i class=\"bi bi-person-plus\"></i> Tambah Pengguna</button>\n                </div>\n                <div class=\"card shadow-sm border-0\">\n                    <div class=\"card-body\">\n                        <div class=\"table-responsive\">\n                            <table class=\"table table-hover align-middle\">\n                                <thead class=\"table-light\">\n                                    <tr>\n                                        <th>ID</th><th>Nama Penuh</th><th>Username</th><th>Email</th><th>Peranan</th><th>Komuniti</th><th>Status</th><th>Tindakan</th>\n                                    </tr>\n                                </thead>\n                                <tbody id=\"userTableBody\">\n                                    <tr><td colspan=\"8\" class=\"text-center text-muted py-4\">Memuatkan data...</td></tr>\n                                </tbody>\n                            </table>\n                        </div>\n                    </div>\n                </div>\n            </div>\n\n            <!-- TAB KOMUNITI -->\n            <div id=\"sectionCommunities\" class=\"p-4\" style=\"display:none;\">\n                <div class=\"d-flex justify-content-between align-items-center mb-4\">\n                    <h4>Senarai Komuniti</h4>\n                    <button class=\"btn btn-success\" onclick=\"bukaModalTambahComm()\"><i class=\"bi bi-plus-circle\"></i> Tambah Komuniti</button>\n                </div>\n                <div class=\"card shadow-sm border-0\">\n                    <div class=\"card-body\">\n                        <div class=\"table-responsive\">\n                            <table class=\"table table-hover align-middle\">\n                                <thead class=\"table-light\">\n                                    <tr>\n                                        <th>Kod/ID</th><th>Nama Komuniti</th><th>Alamat</th><th>P.I.C</th><th>No. Telefon</th><th>Status</th><th>Tindakan</th>\n                                    </tr>\n                                </thead>\n                                <tbody id=\"commTableBody\">\n                                    <tr><td colspan=\"7\" class=\"text-center text-muted py-4\">Memuatkan data...</td></tr>\n                                </tbody>\n                            </table>\n                        </div>\n                    </div>\n                </div>\n            </div>\n        </div>\n    </div>\n\n    <!-- MODAL PENGGUNA -->\n    <div class=\"modal fade\" id=\"userModal\" tabindex=\"-1\">\n      <div class=\"modal-dialog\">\n        <div class=\"modal-content\">\n          <div class=\"modal-header\">\n            <h5 class=\"modal-title\" id=\"modalTitleUser\">Tambah Pengguna</h5>\n            <button type=\"button\" class=\"btn-close\" data-bs-dismiss=\"modal\"></button>\n          </div>\n          <div class=\"modal-body\">\n            <form id=\"userForm\">\n              <input type=\"hidden\" id=\"userId\">\n              <div class=\"mb-3\"><label class=\"form-label\">Nama Penuh</label><input type=\"text\" id=\"fname\" class=\"form-control\" required></div>\n              <div class=\"row\">\n                  <div class=\"col-md-6 mb-3\"><label class=\"form-label\">Username</label><input type=\"text\" id=\"uname\" class=\"form-control\" required></div>\n                  <div class=\"col-md-6 mb-3\"><label class=\"form-label\">Email</label><input type=\"email\" id=\"uemail\" class=\"form-control\"></div>\n              </div>\n              <div class=\"mb-3\" id=\"pwdGroup\">\n                <label class=\"form-label\">Kata Laluan <small class=\"text-muted\">(Biar kosong=password123)</small></label><input type=\"password\" id=\"upwd\" class=\"form-control\">\n              </div>\n              <div class=\"row\">\n                  <div class=\"col-md-6 mb-3\">\n                    <label class=\"form-label\">Peranan</label>\n                    <select id=\"urole\" class=\"form-control\">\n                      <option value=\"VIEWER\">VIEWER</option><option value=\"OPERATOR\">OPERATOR</option><option value=\"COMMUNITY_ADMIN\">COMMUNITY_ADMIN</option><option value=\"SUPER_ADMIN\">SUPER_ADMIN</option>\n                    </select>\n                  </div>\n                  <div class=\"col-md-6 mb-3\"><label class=\"form-label\">ID Komuniti</label><input type=\"text\" id=\"ucomm\" class=\"form-control\" placeholder=\"Contoh: K01\"></div>\n              </div>\n              <div class=\"mb-3\" id=\"statusGroup\" style=\"display:none;\">\n                <label class=\"form-label\">Status Aktif</label>\n                <select id=\"ustatus\" class=\"form-control\"><option value=\"1\">Aktif</option><option value=\"0\">Tidak Aktif</option></select>\n              </div>\n            </form>\n          </div>\n          <div class=\"modal-footer\">\n            <button type=\"button\" class=\"btn btn-secondary\" data-bs-dismiss=\"modal\">Batal</button>\n            <button type=\"button\" class=\"btn btn-success\" onclick=\"simpanPengguna()\">Simpan</button>\n          </div>\n        </div>\n      </div>\n    </div>\n\n    <!-- MODAL KOMUNITI -->\n    <div class=\"modal fade\" id=\"commModal\" tabindex=\"-1\">\n      <div class=\"modal-dialog\">\n        <div class=\"modal-content\">\n          <div class=\"modal-header\">\n            <h5 class=\"modal-title\" id=\"modalTitleComm\">Tambah Komuniti</h5>\n            <button type=\"button\" class=\"btn-close\" data-bs-dismiss=\"modal\"></button>\n          </div>\n          <div class=\"modal-body\">\n            <form id=\"commForm\">\n              <input type=\"hidden\" id=\"commMode\" value=\"create\">\n              <div class=\"mb-3\">\n                  <label class=\"form-label\">Kod / ID Komuniti <span class=\"text-danger\">*</span></label>\n                  <input type=\"text\" id=\"cid\" class=\"form-control\" placeholder=\"Contoh: K04\" required>\n                  <small class=\"text-muted\" id=\"cidHelp\">Digunakan dalam MQTT (eelfarm/K04/...). Tidak boleh ditukar kemudian.</small>\n              </div>\n              <div class=\"mb-3\">\n                  <label class=\"form-label\">Nama Komuniti <span class=\"text-danger\">*</span></label>\n                  <input type=\"text\" id=\"cname\" class=\"form-control\" placeholder=\"Komuniti Belut Kangar\" required>\n              </div>\n              <div class=\"mb-3\">\n                  <label class=\"form-label\">Alamat</label>\n                  <textarea id=\"caddr\" class=\"form-control\" rows=\"2\"></textarea>\n              </div>\n              <div class=\"row\">\n                  <div class=\"col-md-6 mb-3\"><label class=\"form-label\">Wakil (P.I.C)</label><input type=\"text\" id=\"cpic\" class=\"form-control\"></div>\n                  <div class=\"col-md-6 mb-3\"><label class=\"form-label\">No. Telefon</label><input type=\"text\" id=\"cphone\" class=\"form-control\"></div>\n              </div>\n              <div class=\"mb-3\" id=\"cStatusGroup\" style=\"display:none;\">\n                <label class=\"form-label\">Status Aktif</label>\n                <select id=\"cstatus\" class=\"form-control\"><option value=\"1\">Aktif</option><option value=\"0\">Tidak Aktif</option></select>\n              </div>\n            </form>\n          </div>\n          <div class=\"modal-footer\">\n            <button type=\"button\" class=\"btn btn-secondary\" data-bs-dismiss=\"modal\">Batal</button>\n            <button type=\"button\" class=\"btn btn-success\" onclick=\"simpanKomuniti()\">Simpan</button>\n          </div>\n        </div>\n      </div>\n    </div>\n\n    <!-- SCRIPT JS -->\n    <script src=\"https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/js/bootstrap.bundle.min.js\"></script>\n    <script>\n        let usersData = [];\n        let commData = [];\n        const userModalObj = new bootstrap.Modal(document.getElementById('userModal'));\n        const commModalObj = new bootstrap.Modal(document.getElementById('commModal'));\n\n        // Token & Auth\n        const token = localStorage.getItem('auth_token');\n        if (!token) window.location.href = '/login';\n\n        function parseJwt(t) { \n            try { return JSON.parse(window.atob(t.split('.')[1].replace(/-/g, '+').replace(/_/g, '/'))); } \n            catch (e) { return null; } \n        }\n        \n        const userProfile = parseJwt(token);\n        if (userProfile) document.getElementById('userName').innerText = userProfile.username.toUpperCase();\n\n        function logout() { localStorage.removeItem('auth_token'); window.location.href = '/login'; }\n\n        // Switch Tab UI\n        function switchTab(tab) {\n            document.getElementById('sectionUsers').style.display = tab === 'users' ? 'block' : 'none';\n            document.getElementById('sectionCommunities').style.display = tab === 'communities' ? 'block' : 'none';\n            document.getElementById('navUsers').classList.toggle('active', tab === 'users');\n            document.getElementById('navCommunities').classList.toggle('active', tab === 'communities');\n            if(tab === 'users') fetchUsers();\n            if(tab === 'communities') fetchCommunities();\n        }\n\n        // ================= USERS LOGIC =================\n        async function fetchUsers() {\n            const res = await fetch('/api/users'); const json = await res.json();\n            if (json.success) {\n                usersData = json.data; const tbody = document.getElementById('userTableBody'); tbody.innerHTML = '';\n                if(!usersData.length) return tbody.innerHTML = '<tr><td colspan=\"8\" class=\"text-center\">Tiada data</td></tr>';\n                usersData.forEach(u => {\n                    const badge = u.is_active ? '<span class=\"badge bg-success\">Aktif</span>' : '<span class=\"badge bg-danger\">Tidak Aktif</span>';\n                    tbody.innerHTML += `<tr><td>${u.id}</td><td>${u.full_name}</td><td>${u.username}</td><td>${u.email||'-'}</td><td><span class=\"badge bg-secondary\">${u.role}</span></td><td>${u.community_id||'-'}</td><td>${badge}</td>\n                    <td><button class=\"btn btn-sm btn-outline-primary\" onclick=\"editUser(${u.id})\"><i class=\"bi bi-pencil\"></i></button> <button class=\"btn btn-sm btn-outline-danger\" onclick=\"deleteUser(${u.id},'${u.username}')\"><i class=\"bi bi-trash\"></i></button></td></tr>`;\n                });\n            }\n        }\n        function bukaModalTambahUser() {\n            document.getElementById('userForm').reset(); document.getElementById('userId').value = '';\n            document.getElementById('modalTitleUser').innerText = 'Tambah Pengguna';\n            document.getElementById('pwdGroup').style.display = 'block'; document.getElementById('statusGroup').style.display = 'none';\n            document.getElementById('uname').readOnly = false; userModalObj.show();\n        }\n        function editUser(id) {\n            const u = usersData.find(x => x.id === id);\n            if (u) {\n                document.getElementById('userId').value = u.id; document.getElementById('fname').value = u.full_name;\n                document.getElementById('uname').value = u.username; document.getElementById('uname').readOnly = true;\n                document.getElementById('uemail').value = u.email || ''; document.getElementById('urole').value = u.role;\n                document.getElementById('ucomm').value = u.community_id || ''; document.getElementById('ustatus').value = u.is_active;\n                document.getElementById('pwdGroup').style.display = 'none'; document.getElementById('statusGroup').style.display = 'block';\n                document.getElementById('modalTitleUser').innerText = 'Kemaskini Pengguna'; userModalObj.show();\n            }\n        }\n        async function simpanPengguna() {\n            const id = document.getElementById('userId').value;\n            const pl = { full_name: document.getElementById('fname').value, username: document.getElementById('uname').value, email: document.getElementById('uemail').value, role: document.getElementById('urole').value, community_id: document.getElementById('ucomm').value||null, is_active: document.getElementById('ustatus').value };\n            let url = '/api/users', method = 'POST';\n            if (id) { url = `/api/users/${id}`; method = 'PUT'; } else { pl.password = document.getElementById('upwd').value; }\n            await fetch(url, { method, headers:{'Content-Type':'application/json'}, body: JSON.stringify(pl) });\n            userModalObj.hide(); fetchUsers();\n        }\n        async function deleteUser(id, un) { if(confirm(`Padam pengguna ${un}?`)) { await fetch(`/api/users/${id}`, {method:'DELETE'}); fetchUsers(); } }\n\n        // ================= COMMUNITIES LOGIC =================\n        async function fetchCommunities() {\n            const res = await fetch('/api/communities'); const json = await res.json();\n            if (json.success) {\n                commData = json.data; const tbody = document.getElementById('commTableBody'); tbody.innerHTML = '';\n                if(!commData.length) return tbody.innerHTML = '<tr><td colspan=\"7\" class=\"text-center\">Tiada data</td></tr>';\n                commData.forEach(c => {\n                    const badge = c.is_active ? '<span class=\"badge bg-success\">Aktif</span>' : '<span class=\"badge bg-danger\">Tidak Aktif</span>';\n                    tbody.innerHTML += `<tr><td><strong>${c.id}</strong></td><td>${c.community_name}</td><td>${c.address||'-'}</td><td>${c.contact_person||'-'}</td><td>${c.phone_no||'-'}</td><td>${badge}</td>\n                    <td><button class=\"btn btn-sm btn-outline-primary\" onclick=\"editKomuniti('${c.id}')\"><i class=\"bi bi-pencil\"></i></button> <button class=\"btn btn-sm btn-outline-danger\" onclick=\"deleteKomuniti('${c.id}','${c.community_name}')\"><i class=\"bi bi-trash\"></i></button></td></tr>`;\n                });\n            }\n        }\n        function bukaModalTambahComm() {\n            document.getElementById('commForm').reset(); document.getElementById('commMode').value = 'create';\n            document.getElementById('modalTitleComm').innerText = 'Tambah Komuniti';\n            document.getElementById('cid').readOnly = false; document.getElementById('cidHelp').style.display = 'block';\n            document.getElementById('cStatusGroup').style.display = 'none'; commModalObj.show();\n        }\n        function editKomuniti(id) {\n            const c = commData.find(x => x.id === id);\n            if (c) {\n                document.getElementById('commMode').value = 'update';\n                document.getElementById('cid').value = c.id; document.getElementById('cid').readOnly = true; \n                document.getElementById('cidHelp').style.display = 'none';\n                document.getElementById('cname').value = c.community_name; document.getElementById('caddr').value = c.address || '';\n                document.getElementById('cpic').value = c.contact_person || ''; document.getElementById('cphone').value = c.phone_no || '';\n                document.getElementById('cstatus').value = c.is_active; document.getElementById('cStatusGroup').style.display = 'block';\n                document.getElementById('modalTitleComm').innerText = 'Kemaskini Komuniti'; commModalObj.show();\n            }\n        }\n        async function simpanKomuniti() {\n            const mode = document.getElementById('commMode').value;\n            const id = document.getElementById('cid').value;\n            if (!id || !document.getElementById('cname').value) return alert('Sila isi Kod/ID dan Nama Komuniti');\n\n            const pl = { id: id, community_name: document.getElementById('cname').value, address: document.getElementById('caddr').value, contact_person: document.getElementById('cpic').value, phone_no: document.getElementById('cphone').value, is_active: document.getElementById('cstatus').value || 1 };\n            let url = '/api/communities', method = 'POST';\n            if (mode === 'update') { url = `/api/communities/${id}`; method = 'PUT'; }\n\n            await fetch(url, { method, headers:{'Content-Type':'application/json'}, body: JSON.stringify(pl) });\n            commModalObj.hide(); fetchCommunities();\n        }\n        async function deleteKomuniti(id, name) { \n            if(confirm(`AWAS: Padam komuniti ${name} juga akan memadam rekod kolam dan peranti (device) berkait di dalamnya. Teruskan?`)) { \n                await fetch(`/api/communities/${id}`, {method:'DELETE'}); fetchCommunities(); \n            } \n        }\n\n        // Initialize Tab\n        switchTab('users');\n    </script>\n</body>\n</html>",
+        "output": "str",
+        "x": 490,
+        "y": 1020,
+        "wires": [
+            [
+                "15b480fc606d7bff"
+            ]
+        ]
+    },
+    {
+        "id": "143770212cfcc674",
+        "type": "http in",
+        "z": "51a017c7ccad2af1",
+        "name": "GET /api/communities",
+        "url": "/api/communities",
+        "method": "get",
+        "upload": false,
+        "swaggerDoc": "",
+        "x": 200,
+        "y": 1340,
+        "wires": [
+            [
+                "50b35fbad78dcf75"
+            ]
+        ]
+    },
+    {
+        "id": "50b35fbad78dcf75",
+        "type": "function",
+        "z": "51a017c7ccad2af1",
+        "name": "Query SELECT",
+        "func": "msg.topic = \"SELECT * FROM communities ORDER BY id ASC\";\nreturn msg;",
+        "outputs": 1,
+        "timeout": "",
+        "noerr": 0,
+        "initialize": "",
+        "finalize": "",
+        "libs": [],
+        "x": 410,
+        "y": 1340,
+        "wires": [
+            [
+                "60be9b20da4f2a0f"
+            ]
+        ]
+    },
+    {
+        "id": "60be9b20da4f2a0f",
+        "type": "mysql",
+        "z": "51a017c7ccad2af1",
+        "mydb": "mysql_config",
+        "name": "MySQL DB",
+        "x": 570,
+        "y": 1340,
+        "wires": [
+            [
+                "7d8b31a207a41463"
+            ]
+        ]
+    },
+    {
+        "id": "7d8b31a207a41463",
+        "type": "function",
+        "z": "51a017c7ccad2af1",
+        "name": "Format JSON",
+        "func": "msg.payload = { success: true, data: msg.payload };\nreturn msg;",
+        "outputs": 1,
+        "x": 750,
+        "y": 1340,
+        "wires": [
+            [
+                "b4adc3d726dc4bf6"
+            ]
+        ]
+    },
+    {
+        "id": "b4adc3d726dc4bf6",
+        "type": "http response",
+        "z": "51a017c7ccad2af1",
+        "name": "Res 200",
+        "statusCode": "200",
+        "headers": {},
+        "x": 910,
+        "y": 1340,
+        "wires": []
+    },
+    {
+        "id": "63b38107711007ce",
+        "type": "http in",
+        "z": "51a017c7ccad2af1",
+        "name": "POST /api/communities",
+        "url": "/api/communities",
+        "method": "post",
+        "upload": false,
+        "swaggerDoc": "",
+        "x": 210,
+        "y": 1400,
+        "wires": [
+            [
+                "e76c7b45e5f76f32"
+            ]
+        ]
+    },
+    {
+        "id": "e76c7b45e5f76f32",
+        "type": "function",
+        "z": "51a017c7ccad2af1",
+        "name": "Query INSERT",
+        "func": "const d = msg.req.body;\nmsg.topic = \"INSERT INTO communities (id, community_name, address, contact_person, phone_no, is_active) VALUES (?, ?, ?, ?, ?, 1)\";\nmsg.payload = [d.id, d.community_name, d.address, d.contact_person, d.phone_no];\nreturn msg;",
+        "outputs": 1,
+        "timeout": "",
+        "noerr": 0,
+        "initialize": "",
+        "finalize": "",
+        "libs": [],
+        "x": 430,
+        "y": 1400,
+        "wires": [
+            [
+                "05287b3e1bd6ba0b"
+            ]
+        ]
+    },
+    {
+        "id": "05287b3e1bd6ba0b",
+        "type": "mysql",
+        "z": "51a017c7ccad2af1",
+        "mydb": "mysql_config",
+        "name": "MySQL DB",
+        "x": 610,
+        "y": 1400,
+        "wires": [
+            [
+                "f9767401f6db2748"
+            ]
+        ]
+    },
+    {
+        "id": "f9767401f6db2748",
+        "type": "function",
+        "z": "51a017c7ccad2af1",
+        "name": "Format JSON",
+        "func": "msg.payload = { success: true, message: \"Komuniti ditambah.\" };\nreturn msg;",
+        "outputs": 1,
+        "x": 790,
+        "y": 1400,
+        "wires": [
+            [
+                "55243c02b619aa70"
+            ]
+        ]
+    },
+    {
+        "id": "55243c02b619aa70",
+        "type": "http response",
+        "z": "51a017c7ccad2af1",
+        "name": "Res 200",
+        "statusCode": "200",
+        "headers": {},
+        "x": 950,
+        "y": 1400,
+        "wires": []
+    },
+    {
+        "id": "152a4d3e9bb7a621",
+        "type": "http in",
+        "z": "51a017c7ccad2af1",
+        "name": "PUT /api/communities/:id",
+        "url": "/api/communities/:id",
+        "method": "put",
+        "upload": false,
+        "swaggerDoc": "",
+        "x": 220,
+        "y": 1460,
+        "wires": [
+            [
+                "b003e5bc0ca76064"
+            ]
+        ]
+    },
+    {
+        "id": "b003e5bc0ca76064",
+        "type": "function",
+        "z": "51a017c7ccad2af1",
+        "name": "Query UPDATE",
+        "func": "const d = msg.req.body;\nmsg.topic = \"UPDATE communities SET community_name=?, address=?, contact_person=?, phone_no=?, is_active=? WHERE id=?\";\nmsg.payload = [d.community_name, d.address, d.contact_person, d.phone_no, d.is_active, msg.req.params.id];\nreturn msg;",
+        "outputs": 1,
+        "x": 450,
+        "y": 1460,
+        "wires": [
+            [
+                "d7881215d13586e2"
+            ]
+        ]
+    },
+    {
+        "id": "d7881215d13586e2",
+        "type": "mysql",
+        "z": "51a017c7ccad2af1",
+        "mydb": "mysql_config",
+        "name": "MySQL DB",
+        "x": 630,
+        "y": 1460,
+        "wires": [
+            [
+                "ac289cb1d8fb3744"
+            ]
+        ]
+    },
+    {
+        "id": "ac289cb1d8fb3744",
+        "type": "function",
+        "z": "51a017c7ccad2af1",
+        "name": "Format JSON",
+        "func": "msg.payload = { success: true, message: \"Komuniti dikemaskini.\" };\nreturn msg;",
+        "outputs": 1,
+        "x": 810,
+        "y": 1460,
+        "wires": [
+            [
+                "3b314abd24033086"
+            ]
+        ]
+    },
+    {
+        "id": "3b314abd24033086",
+        "type": "http response",
+        "z": "51a017c7ccad2af1",
+        "name": "Res 200",
+        "statusCode": "200",
+        "headers": {},
+        "x": 970,
+        "y": 1460,
+        "wires": []
+    },
+    {
+        "id": "05c72c519751f364",
+        "type": "http in",
+        "z": "51a017c7ccad2af1",
+        "name": "DELETE /api/communities/:id",
+        "url": "/api/communities/:id",
+        "method": "delete",
+        "upload": false,
+        "swaggerDoc": "",
+        "x": 230,
+        "y": 1520,
+        "wires": [
+            [
+                "b7e413b2a4d0075b"
+            ]
+        ]
+    },
+    {
+        "id": "b7e413b2a4d0075b",
+        "type": "function",
+        "z": "51a017c7ccad2af1",
+        "name": "Query DELETE",
+        "func": "msg.topic = \"DELETE FROM communities WHERE id = ?\";\nmsg.payload = [msg.req.params.id];\nreturn msg;",
+        "outputs": 1,
+        "x": 450,
+        "y": 1520,
+        "wires": [
+            [
+                "07706267df4b9337"
+            ]
+        ]
+    },
+    {
+        "id": "07706267df4b9337",
+        "type": "mysql",
+        "z": "51a017c7ccad2af1",
+        "mydb": "mysql_config",
+        "name": "MySQL DB",
+        "x": 630,
+        "y": 1520,
+        "wires": [
+            [
+                "34908fc1dbc0908c"
+            ]
+        ]
+    },
+    {
+        "id": "34908fc1dbc0908c",
+        "type": "function",
+        "z": "51a017c7ccad2af1",
+        "name": "Format JSON",
+        "func": "msg.payload = { success: true, message: \"Komuniti dipadam.\" };\nreturn msg;",
+        "outputs": 1,
+        "x": 810,
+        "y": 1520,
+        "wires": [
+            [
+                "273e5d1e401978aa"
+            ]
+        ]
+    },
+    {
+        "id": "273e5d1e401978aa",
+        "type": "http response",
+        "z": "51a017c7ccad2af1",
+        "name": "Res 200",
+        "statusCode": "200",
+        "headers": {},
+        "x": 970,
+        "y": 1520,
+        "wires": []
+    },
+    {
+        "id": "mqtt_alive_all",
+        "type": "mqtt in",
+        "z": "51a017c7ccad2af1",
+        "name": "Heartbeat Semua Komuniti",
+        "topic": "eelfarm/+/sys/alive",
+        "qos": "0",
+        "datatype": "json",
+        "broker": "020a1c3724787a5f",
+        "nl": false,
+        "rap": true,
+        "rh": 0,
+        "inputs": 0,
+        "x": 160,
+        "y": 500,
+        "wires": [
+            [
+                "trigger_15m_per_comm",
+                "debug_alive_all"
+            ]
+        ]
+    },
+    {
+        "id": "trigger_15m_per_comm",
+        "type": "trigger",
+        "z": "51a017c7ccad2af1",
+        "name": "Watchdog 15m (Per Topic)",
+        "op1": "ONLINE",
+        "op2": "OFFLINE",
+        "op1type": "str",
+        "op2type": "str",
+        "duration": "15",
+        "extend": true,
+        "overrideDelay": false,
+        "units": "min",
+        "reset": "",
+        "bytopic": "topic",
+        "topic": "topic",
+        "outputs": 1,
+        "x": 520,
+        "y": 500,
+        "wires": [
+            [
+                "fn_format_influx_comm"
+            ]
+        ]
+    },
+    {
+        "id": "fn_format_influx_comm",
+        "type": "function",
+        "z": "51a017c7ccad2af1",
+        "name": "Ekstrak Community ID & Format",
+        "func": "// Contoh topic: eelfarm/K01/sys/alive\nconst parts = (msg.topic || \"\").split(\"/\");\nconst communityId = parts.length >= 2 ? parts[1] : \"UNKNOWN\";\nconst status = msg.payload; // \"ONLINE\" atau \"OFFLINE\"\nconst numericValue = (status === \"ONLINE\") ? 1.0 : 0.0;\n\nmsg.payload = [\n    {\n        status_num: numericValue\n    },\n    {\n        community_id: communityId,\n        device: \"alive\"\n    }\n];\n\nreturn msg;",
+        "outputs": 1,
+        "timeout": "",
+        "noerr": 0,
+        "initialize": "",
+        "finalize": "",
+        "libs": [],
+        "x": 820,
+        "y": 500,
+        "wires": [
+            [
+                "influxdb_out_comm",
+                "debug_status_comm"
+            ]
+        ]
+    },
+    {
+        "id": "influxdb_out_comm",
+        "type": "influxdb out",
+        "z": "51a017c7ccad2af1",
+        "influxdb": "98ec9b0b13dbeb64",
+        "name": "Simpan Status ke InfluxDB",
+        "measurement": "eelfarm_status",
+        "precision": "",
+        "retentionPolicy": "",
+        "database": "database",
+        "precisionV18FluxV20": "ms",
+        "retentionPolicyV18Flux": "",
+        "org": "my-organisation",
+        "bucket": "iot-sensors",
+        "x": 1160,
+        "y": 480,
+        "wires": []
+    },
+    {
+        "id": "debug_alive_all",
+        "type": "debug",
+        "z": "51a017c7ccad2af1",
+        "name": "Log MQTT Masuk",
+        "active": true,
+        "tosidebar": true,
+        "console": false,
+        "tostatus": false,
+        "complete": "true",
+        "targetType": "full",
+        "statusVal": "",
+        "statusType": "auto",
+        "x": 490,
+        "y": 460,
+        "wires": []
+    },
+    {
+        "id": "debug_status_comm",
+        "type": "debug",
+        "z": "51a017c7ccad2af1",
+        "name": "Log Status InfluxDB",
+        "active": true,
+        "tosidebar": true,
+        "console": false,
+        "tostatus": false,
+        "complete": "payload",
+        "targetType": "msg",
+        "statusVal": "",
+        "statusType": "auto",
+        "x": 1140,
+        "y": 520,
+        "wires": []
+    },
+    {
+        "id": "e91fd0f73a5b8b6b",
+        "type": "http in",
+        "z": "51a017c7ccad2af1",
+        "name": "API GET /api/data",
+        "url": "/api/data",
+        "method": "get",
+        "upload": false,
+        "skipBodyParsing": false,
+        "swaggerDoc": "",
+        "x": 190,
+        "y": 880,
+        "wires": [
+            [
+                "067b62e1854897d9"
+            ]
+        ]
+    },
+    {
+        "id": "067b62e1854897d9",
+        "type": "function",
+        "z": "51a017c7ccad2af1",
+        "name": "Ekstrak Bearer Token",
+        "func": "const authHeader = msg.req.headers.authorization;\n\n// Semak jika header Authorization wujud dan bermula dengan 'Bearer '\nif (authHeader && authHeader.startsWith('Bearer ')) {\n    // Asingkan perkataan 'Bearer' dan ambil token sahaja\n    msg.payload = authHeader.split(' ')[1]; \n    return [msg, null];\n}\n\n// Jika tiada token, tolak request ini\nmsg.statusCode = 401;\nmsg.payload = { success: false, error: 'Tiada token pengesahan.' };\nreturn [null, msg];",
+        "outputs": 2,
+        "timeout": "",
+        "noerr": 0,
+        "initialize": "",
+        "finalize": "",
+        "libs": [],
+        "x": 430,
+        "y": 880,
+        "wires": [
+            [
+                "aad11442aebe5e3e"
+            ],
+            [
+                "952d433633a4590f"
+            ]
+        ]
+    },
+    {
+        "id": "aad11442aebe5e3e",
+        "type": "jwt verify",
+        "z": "51a017c7ccad2af1",
+        "name": "Sahkan JWT",
+        "alg": [
+            "RS256"
+        ],
+        "jwkurl": "",
+        "secret": "",
+        "key": "/data/public.pem",
+        "signvar": "payload",
+        "storetoken": "payload",
+        "x": 640,
+        "y": 880,
+        "wires": [
+            [
+                "87b3635247bbd323"
+            ]
+        ]
+    },
+    {
+        "id": "87b3635247bbd323",
+        "type": "function",
+        "z": "51a017c7ccad2af1",
+        "name": "Sedia Query Flux",
+        "func": "const user = msg.payload || {};\nconst communityId = (user.community_id || '').trim();\n\n// Escape double quotes untuk keselamatan Flux\nconst safeComm = communityId.replace(/\"/g, '');\nconst commFilter = safeComm\n    ? `|> filter(fn: (r) => r[\"community_id\"] == \"${safeComm}\")`\n    : '';\n\n// Tarik data sensor (telemetry/value) + heartbeat (eelfarm_status/status_num)\nconst fluxQuery = `\ntelemetry = from(bucket: \"iot-sensors\")\n  |> range(start: -24h)\n  |> filter(fn: (r) => r[\"_measurement\"] == \"telemetry\")\n  |> filter(fn: (r) => r[\"_field\"] == \"value\")\n  ${commFilter}\n\nheartbeat = from(bucket: \"iot-sensors\")\n  |> range(start: -24h)\n  |> filter(fn: (r) => r[\"_measurement\"] == \"eelfarm_status\")\n  |> filter(fn: (r) => r[\"_field\"] == \"status_num\")\n  ${commFilter}\n\nunion(tables: [telemetry, heartbeat])\n  |> sort(columns: [\"_time\"], desc: true)\n`;\n\nmsg.query = fluxQuery;\nreturn msg;",
+        "outputs": 1,
+        "timeout": "",
+        "noerr": 0,
+        "initialize": "",
+        "finalize": "",
+        "libs": [],
+        "x": 840,
+        "y": 880,
+        "wires": [
+            [
+                "9ed6e19574bc0257"
+            ]
+        ]
+    },
+    {
+        "id": "9ed6e19574bc0257",
+        "type": "influxdb in",
+        "z": "51a017c7ccad2af1",
+        "influxdb": "98ec9b0b13dbeb64",
+        "name": "Tarik InfluxDB",
+        "query": "msg.query",
+        "rawOutput": false,
+        "precision": "",
+        "retentionPolicy": "",
+        "org": "my-organisation",
+        "x": 1030,
+        "y": 880,
+        "wires": [
+            [
+                "4f8553a55f1551e3"
+            ]
+        ]
+    },
+    {
+        "id": "4f8553a55f1551e3",
+        "type": "function",
+        "z": "51a017c7ccad2af1",
+        "name": "Format JSON & Berjaya",
+        "func": "const rawData = Array.isArray(msg.payload) ? msg.payload : [];\n\nmsg.statusCode = 200;\nmsg.payload = {\n    success: true,\n    data: rawData\n};\n\nreturn msg;",
+        "outputs": 1,
+        "timeout": "",
+        "noerr": 0,
+        "initialize": "",
+        "finalize": "",
+        "libs": [],
+        "x": 1240,
+        "y": 880,
+        "wires": [
+            [
+                "ad4f4f212c3dd990",
+                "c8b6dbbe78310c47"
+            ]
+        ]
+    },
+    {
+        "id": "ad4f4f212c3dd990",
+        "type": "http response",
+        "z": "51a017c7ccad2af1",
+        "name": "Response 200 OK",
+        "statusCode": "",
+        "headers": {},
+        "x": 1460,
+        "y": 880,
+        "wires": []
+    },
+    {
+        "id": "952d433633a4590f",
+        "type": "http response",
+        "z": "51a017c7ccad2af1",
+        "name": "Response 401 Fail",
+        "statusCode": "",
+        "headers": {},
+        "x": 660,
+        "y": 940,
+        "wires": []
+    },
+    {
+        "id": "c8b6dbbe78310c47",
+        "type": "debug",
+        "z": "51a017c7ccad2af1",
+        "name": "debug 3",
+        "active": true,
+        "tosidebar": true,
+        "console": false,
+        "tostatus": false,
+        "complete": "payload",
+        "targetType": "msg",
+        "statusVal": "",
+        "statusType": "auto",
+        "x": 1440,
+        "y": 820,
+        "wires": []
+    },
+    {
+        "id": "e78de6d245f78aa0",
+        "type": "http in",
+        "z": "51a017c7ccad2af1",
+        "name": "Halaman UI Dashboard",
+        "url": "/dashboard",
+        "method": "get",
+        "upload": false,
+        "skipBodyParsing": false,
+        "swaggerDoc": "",
+        "x": 140,
+        "y": 640,
+        "wires": [
+            [
+                "c27e9e49017d4738"
+            ]
+        ]
+    },
+    {
+        "id": "dca6ac5cd444e86a",
+        "type": "http response",
+        "z": "51a017c7ccad2af1",
+        "name": "Paparan Dashboard",
+        "statusCode": "",
+        "headers": {
+            "Content-Type": "text/html"
+        },
+        "x": 660,
+        "y": 640,
+        "wires": []
+    },
+    {
+        "id": "c27e9e49017d4738",
+        "type": "template",
+        "z": "51a017c7ccad2af1",
+        "name": "Template Dashboard Utama",
+        "field": "payload",
+        "fieldType": "msg",
+        "format": "html",
+        "syntax": "mustache",
+        "template": "<!DOCTYPE html>\n<html lang=\"ms\">\n\n<head>\n    <meta charset=\"UTF-8\">\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\">\n    <title>Belut KADRI - Dashboard Pintar</title>\n    <link href=\"https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css\" rel=\"stylesheet\">\n    <link rel=\"stylesheet\" href=\"https://cdn.jsdelivr.net/npm/bootstrap-icons@1.10.5/font/bootstrap-icons.css\">\n    <style>\n        body {\n            background: #0f172a;\n            color: #f8fafc;\n            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;\n        }\n\n        .navbar-custom {\n            background: #1e293b;\n            border-bottom: 1px solid #334155;\n        }\n\n        /* KPI Cards */\n        .kpi-card {\n            background: #1e293b;\n            border-radius: 10px;\n            padding: 15px 20px;\n            box-shadow: 0 4px 6px rgba(0, 0, 0, 0.3);\n            border-left: 5px solid;\n        }\n\n        .kpi-total {\n            border-color: #3b82f6;\n        }\n\n        .kpi-normal {\n            border-color: #10b981;\n        }\n\n        .kpi-warning {\n            border-color: #ef4444;\n        }\n\n        .kpi-offline {\n            border-color: #64748b;\n        }\n\n        .kpi-title {\n            font-size: 0.85rem;\n            color: #94a3b8;\n            text-transform: uppercase;\n            font-weight: 600;\n        }\n\n        .kpi-value {\n            font-size: 1.8rem;\n            font-weight: bold;\n            margin: 5px 0 0 0;\n            color: #f8fafc;\n        }\n\n        /* Pond Cards */\n        .card-custom {\n            background: #1e293b;\n            border: 1px solid #334155;\n            border-radius: 12px;\n            transition: transform 0.2s;\n            box-shadow: 0 4px 6px rgba(0, 0, 0, 0.3);\n        }\n\n        .card-custom:hover {\n            transform: translateY(-3px);\n            border-color: #475569;\n        }\n\n        .pond-grid {\n            display: grid;\n            grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));\n            gap: 1.2rem;\n        }\n\n        /* Compact Metrics */\n        .metric-box {\n            display: flex;\n            align-items: center;\n            justify-content: space-between;\n            background: #0f172a;\n            padding: 8px 12px;\n            border-radius: 8px;\n            margin-bottom: 8px;\n            border: 1px solid transparent;\n        }\n\n        .metric-box.alert-red {\n            border-color: #ef4444;\n            background: rgba(239, 68, 68, 0.1);\n        }\n\n        .metric-icon {\n            font-size: 1.1rem;\n        }\n\n        .metric-val {\n            font-size: 1.2rem;\n            font-weight: bold;\n        }\n\n        .status-good {\n            color: #10b981;\n        }\n\n        .status-warn {\n            color: #ef4444;\n        }\n\n        /* Footer masa pada kad kolam */\n        .pond-footer {\n            display: flex;\n            justify-content: space-between;\n            align-items: center;\n            gap: 6px;\n            margin-top: 8px;\n            padding-top: 6px;\n            border-top: 1px solid rgba(148, 163, 184, 0.15);\n            font-size: 0.66rem;\n            color: #94a3b8;\n        }\n\n        .pond-footer span {\n            white-space: nowrap;\n        }\n\n        .pond-footer .data-updated {\n            color: #cbd5e1;\n            font-weight: 600;\n        }\n\n        .logo-header {\n            height: 40px;\n            background-color: white;\n            padding: 5px;\n            border-radius: 5px;\n        }\n    </style>\n</head>\n\n<body>\n    <!-- Navigation Bar -->\n    <nav class=\"navbar navbar-expand-lg navbar-custom px-4 py-3\">\n        <a class=\"navbar-brand d-flex align-items-center\" href=\"#\">\n            <img src=\"https://i.postimg.cc/bYHj619n/1709617148818.jpg\" alt=\"Logo KADRI\" class=\"logo-header me-2\">\n            <span class=\"text-success fw-bold\">BELUT KADRI</span>\n        </a>\n        <div class=\"ms-auto d-flex align-items-center gap-3\">\n            <span class=\"badge bg-secondary\" id=\"communityStatusBadge\">HEARTBEAT: OFFLINE</span>\n            <span class=\"text-secondary small\">Selamat Datang, <strong id=\"userName\" class=\"text-white\"></strong></span>\n            <button class=\"btn btn-outline-danger btn-sm fw-semibold\" onclick=\"logout()\">Log Keluar</button>\n        </div>\n    </nav>\n\n    <!-- Main Content -->\n    <div class=\"container-fluid mt-4 px-4\">\n        <div class=\"d-flex justify-content-between align-items-center mb-4\">\n            <div>\n                <h4 class=\"mb-1\">Dashboard Pemantauan</h4>\n                <div class=\"text-secondary small\">Komuniti: <span id=\"communityId\" class=\"text-success fw-bold\"></span>\n                </div>\n            </div>\n            <div class=\"text-end\">\n                <div id=\"lastUpdate\" class=\"text-secondary small mb-1\">Masa Semasa: --:--</div>\n                <button class=\"btn btn-success btn-sm\" onclick=\"loadData()\"><i class=\"bi bi-arrow-clockwise\"></i> Refresh</button>\n            </div>\n        </div>\n\n        <!-- KPI Summary Row -->\n        <div class=\"row mb-4 g-3\">\n            <div class=\"col-xl-3 col-md-6\">\n                <div class=\"kpi-card kpi-total\">\n                    <div class=\"d-flex justify-content-between\">\n                        <div class=\"kpi-title\">JUMLAH KOLAM</div>\n                        <i class=\"bi bi-grid-1x2 text-primary\"></i>\n                    </div>\n                    <p class=\"kpi-value\">15</p>\n                </div>\n            </div>\n            <div class=\"col-xl-3 col-md-6\">\n                <div class=\"kpi-card kpi-normal\">\n                    <div class=\"d-flex justify-content-between\">\n                        <div class=\"kpi-title\">KOLAM NORMAL</div>\n                        <i class=\"bi bi-check-circle text-success\"></i>\n                    </div>\n                    <p class=\"kpi-value\" id=\"kpiNormal\">0</p>\n                </div>\n            </div>\n            <div class=\"col-xl-3 col-md-6\">\n                <div class=\"kpi-card kpi-warning\">\n                    <div class=\"d-flex justify-content-between\">\n                        <div class=\"kpi-title\">KOLAM AMARAN</div>\n                        <i class=\"bi bi-exclamation-triangle text-danger\"></i>\n                    </div>\n                    <p class=\"kpi-value\" id=\"kpiWarning\">0</p>\n                </div>\n            </div>\n            <div class=\"col-xl-3 col-md-6\">\n                <div class=\"kpi-card kpi-offline\">\n                    <div class=\"d-flex justify-content-between\">\n                        <div class=\"kpi-title\">TIADA DATA</div>\n                        <i class=\"bi bi-wifi-off text-secondary\"></i>\n                    </div>\n                    <p class=\"kpi-value\" id=\"kpiOffline\">15</p>\n                </div>\n            </div>\n        </div>\n\n        <!-- Container Grid 15 Kolam -->\n        <div id=\"pondsContainer\" class=\"pond-grid mb-5\"></div>\n    </div>\n\n    <script>\n        // Konfigurasi julat NORMAL vs AMARAN (ubah di sini sahaja)\n        const THRESHOLDS = {\n            ph:   { min: 6.5,  max: 7.5  },\n            temp: { min: 25.0, max: 32.0 }\n        };\n\n        // 1. Auth & Sesi\n        const token = localStorage.getItem('auth_token');\n        if (!token) window.location.href = '/login';\n\n        function parseJwt(token) {\n            try { return JSON.parse(window.atob(token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/'))); }\n            catch (e) { return null; }\n        }\n\n        const userProfile = parseJwt(token);\n        if (userProfile) {\n            document.getElementById('userName').innerText = (userProfile.username || '').toUpperCase();\n            document.getElementById('communityId').innerText = userProfile.community_id\n                ? userProfile.community_id.toUpperCase()\n                : 'SEMUA (Pusat)';\n        }\n\n        function logout() { localStorage.removeItem('auth_token'); window.location.href = '/login'; }\n\n        // 2. Jana Grid Kad (15 Kolam)\n        function initPondGrid() {\n            const container = document.getElementById('pondsContainer');\n            let htmlContent = '';\n            for (let i = 1; i <= 15; i++) {\n                const pondNum = i.toString().padStart(2, '0');\n                const pId = 'P' + pondNum;\n                htmlContent += `\n                    <div class=\"card card-custom p-3\">\n                        <div class=\"d-flex justify-content-between align-items-center mb-3\">\n                            <h6 class=\"text-secondary mb-0 fw-bold\">KOLAM ${pondNum}</h6>\n                            <span class=\"badge bg-secondary\" id=\"badge-${pId}\">TIADA DATA</span>\n                        </div>\n                        \n                        <!-- Kotak pH -->\n                        <div class=\"metric-box\" id=\"box-ph-${pId}\">\n                            <div class=\"d-flex align-items-center\">\n                                <i class=\"bi bi-droplet-fill text-info metric-icon me-2\"></i>\n                                <span class=\"text-secondary small\">pH</span>\n                            </div>\n                            <span class=\"metric-val\" id=\"val-ph-${pId}\">--</span>\n                        </div>\n                        \n                        <!-- Kotak Suhu -->\n                        <div class=\"metric-box\" id=\"box-temp-${pId}\">\n                            <div class=\"d-flex align-items-center\">\n                                <i class=\"bi bi-thermometer-half text-warning metric-icon me-2\"></i>\n                                <span class=\"text-secondary small\">Suhu</span>\n                            </div>\n                            <span class=\"metric-val\" id=\"val-temp-${pId}\">--</span>\n                        </div>\n\n                        <div class=\"pond-footer\">\n                            <span id=\"hb-${pId}\" title=\"Masa heartbeat terakhir\">HB: --:--</span>\n                            <span class=\"data-updated\" id=\"time-${pId}\" title=\"Masa kemaskini data sensor terakhir\">Data: Tiada</span>\n                        </div>\n                    </div>\n                `;\n            }\n            container.innerHTML = htmlContent;\n        }\n\n        function normalizeStatus(val) {\n            if (typeof val === 'string') {\n                const up = val.trim().toUpperCase();\n                if (up === 'ONLINE' || up === '1' || up === '1.0') return 'ONLINE';\n                if (up === 'OFFLINE' || up === '0' || up === '0.0') return 'OFFLINE';\n                return up;\n            }\n            if (typeof val === 'number' && !Number.isNaN(val)) {\n                return val >= 0.5 ? 'ONLINE' : 'OFFLINE';\n            }\n            return null;\n        }\n\n        function formatTime(ms) {\n            if (!ms || Number.isNaN(ms)) return '--:--';\n            return new Date(ms).toLocaleTimeString('ms-MY', {\n                hour: '2-digit',\n                minute: '2-digit',\n                second: '2-digit'\n            });\n        }\n\n        // 3. Tarik Data, Tapis Mengikut community_id, Sokong status_num (1/0), Analisa Kesihatan & Kemaskini UI\n        async function loadData() {\n            if (!token) return logout();\n            document.getElementById('lastUpdate').innerText = \"Memuat turun...\";\n\n            const targetCommunity = (userProfile && userProfile.community_id)\n                ? String(userProfile.community_id).trim().toUpperCase()\n                : null;\n\n            try {\n                const res = await fetch('/api/data?t=' + new Date().getTime(), {\n                    headers: { 'Authorization': 'Bearer ' + token, 'Content-Type': 'application/json' }\n                });\n                if (res.status === 401) { alert(\"Sesi tamat.\"); return logout(); }\n\n                const result = await res.json();\n                if (result.success && Array.isArray(result.data)) {\n                    const influxData = result.data;\n\n                    const pondStatus = {};\n                    for (let i = 1; i <= 15; i++) {\n                        pondStatus['P' + i.toString().padStart(2, '0')] = {\n                            ph: null,\n                            temp: null,\n                            lastDataTimeMs: 0,\n                            lastHeartbeatMs: 0,\n                            heartbeatState: null\n                        };\n                    }\n\n                    let systemHeartbeatMs = 0;\n                    let systemHeartbeatState = null;\n\n                    influxData.forEach(item => {\n                        const rawComm = item.community_id ?? item.communityId ?? item.community ?? null;\n                        const itemCommunity = rawComm ? String(rawComm).trim().toUpperCase() : null;\n                        if (targetCommunity && itemCommunity && itemCommunity !== targetCommunity) {\n                            return;\n                        }\n\n                        const timeMs = new Date(item._time ?? item.time ?? item.timestamp).getTime();\n                        if (Number.isNaN(timeMs)) return;\n\n                        const isHeartbeat = (\n                            item._field === 'status_num' ||\n                            item._field === 'alive' ||\n                            item.device === 'alive' ||\n                            item.device === 'sys/alive'\n                        );\n\n                        if (isHeartbeat) {\n                            if (timeMs > systemHeartbeatMs) {\n                                systemHeartbeatMs = timeMs;\n                                const normalized = normalizeStatus(item._value ?? item.value);\n                                if (normalized !== null) {\n                                    systemHeartbeatState = normalized;\n                                }\n                            }\n                        }\n\n                        const rawPond = item.pond_id ?? item.pondId ?? null;\n                        const pId = rawPond ? String(rawPond).trim().toUpperCase() : null;\n                        if (pId && pondStatus[pId]) {\n                            const isSensor = (item.device === 'ph' || item.device === 'temperature');\n\n                            if (isSensor && timeMs > pondStatus[pId].lastDataTimeMs) {\n                                pondStatus[pId].lastDataTimeMs = timeMs;\n                            }\n\n                            if (item.device === 'ph' && pondStatus[pId].ph === null) {\n                                pondStatus[pId].ph = item._value ?? item.value;\n                            }\n                            if (item.device === 'temperature' && pondStatus[pId].temp === null) {\n                                pondStatus[pId].temp = item._value ?? item.value;\n                            }\n                            if (isHeartbeat && timeMs > pondStatus[pId].lastHeartbeatMs) {\n                                pondStatus[pId].lastHeartbeatMs = timeMs;\n                                const normalized = normalizeStatus(item._value ?? item.value);\n                                if (normalized !== null) {\n                                    pondStatus[pId].heartbeatState = normalized;\n                                }\n                            }\n                        }\n                    });\n\n                    const currentTime = new Date().getTime();\n                    const offlineThreshold = 20 * 60 * 1000;          // 20 minit untuk status OFFLINE\n                    const noDataThreshold = 24 * 60 * 60 * 1000;     // 24 jam untuk status TIADA DATA\n\n                    const commBadge = document.getElementById('communityStatusBadge');\n                    const isSystemOnline = (\n                        systemHeartbeatMs > 0 &&\n                        (currentTime - systemHeartbeatMs <= offlineThreshold) &&\n                        systemHeartbeatState !== 'OFFLINE'\n                    );\n                    if (commBadge) {\n                        commBadge.className = isSystemOnline ? 'badge bg-success' : 'badge bg-secondary';\n                        commBadge.innerText = isSystemOnline ? 'HEARTBEAT: ONLINE' : 'HEARTBEAT: OFFLINE';\n                    }\n\n                    let countNormal = 0, countWarning = 0, countNoData = 0;\n\n                    Object.keys(pondStatus).forEach(pId => {\n                        const data = pondStatus[pId];\n                        const badge = document.getElementById(`badge-${pId}`);\n                        const phVal = document.getElementById(`val-ph-${pId}`);\n                        const tempVal = document.getElementById(`val-temp-${pId}`);\n                        const hbTxt = document.getElementById(`hb-${pId}`);\n                        const timeTxt = document.getElementById(`time-${pId}`);\n                        const boxPh = document.getElementById(`box-ph-${pId}`);\n                        const boxTemp = document.getElementById(`box-temp-${pId}`);\n\n                        // TIADA DATA disemak berdasarkan data sensor kolam itu sendiri (24 jam)\n                        const hasRecentData = data.lastDataTimeMs > 0 && (currentTime - data.lastDataTimeMs <= noDataThreshold);\n                        const isNoData = !hasRecentData;\n\n                        const activeHeartbeatMs = data.lastHeartbeatMs > 0 ? data.lastHeartbeatMs : systemHeartbeatMs;\n                        const activeHeartbeatState = data.heartbeatState !== null ? data.heartbeatState : systemHeartbeatState;\n\n                        const withinOnlineWindow = activeHeartbeatMs > 0 && (currentTime - activeHeartbeatMs <= offlineThreshold);\n                        const isPondOnline = withinOnlineWindow && activeHeartbeatState !== 'OFFLINE';\n\n                        hbTxt.innerText = activeHeartbeatMs > 0 ? \"HB: \" + formatTime(activeHeartbeatMs) : \"HB: --:--\";\n                        hbTxt.title = activeHeartbeatMs > 0 ? \"Heartbeat: \" + new Date(activeHeartbeatMs).toLocaleString('ms-MY') : \"Tiada heartbeat\";\n\n                        if (data.lastDataTimeMs > 0) {\n                            timeTxt.innerText = \"Data: \" + formatTime(data.lastDataTimeMs);\n                            timeTxt.title = \"Kemaskini data: \" + new Date(data.lastDataTimeMs).toLocaleString('ms-MY');\n                        } else {\n                            timeTxt.innerText = \"Data: Tiada\";\n                            timeTxt.title = \"Tiada rekod data sensor\";\n                        }\n\n                        if (isNoData) {\n                            countNoData++;\n                            badge.className = \"badge bg-dark border border-secondary text-secondary\";\n                            badge.innerText = \"TIADA DATA\";\n                            phVal.innerText = \"--\";\n                            tempVal.innerText = \"--\";\n                            phVal.className = \"metric-val text-secondary\";\n                            tempVal.className = \"metric-val text-secondary\";\n                            boxPh.classList.remove('alert-red');\n                            boxTemp.classList.remove('alert-red');\n                        } else if (!isPondOnline) {\n                            badge.className = \"badge bg-secondary\";\n                            badge.innerText = \"OFFLINE\";\n                            phVal.innerText = data.ph !== null ? parseFloat(data.ph).toFixed(1) : \"--\";\n                            tempVal.innerText = data.temp !== null ? parseFloat(data.temp).toFixed(1) + \"°C\" : \"--\";\n                            phVal.className = \"metric-val text-secondary\";\n                            tempVal.className = \"metric-val text-secondary\";\n                            boxPh.classList.remove('alert-red');\n                            boxTemp.classList.remove('alert-red');\n                        } else {\n                            let isWarning = false;\n                            let hasValidSensor = false;\n\n                            // Check pH\n                            if (data.ph !== null && data.ph !== undefined && !Number.isNaN(parseFloat(data.ph))) {\n                                const phNum = parseFloat(data.ph);\n                                hasValidSensor = true;\n                                phVal.innerText = phNum.toFixed(1);\n\n                                if (phNum < THRESHOLDS.ph.min || phNum > THRESHOLDS.ph.max) {\n                                    isWarning = true;\n                                    phVal.className = \"metric-val status-warn\";\n                                    boxPh.classList.add('alert-red');\n                                } else {\n                                    phVal.className = \"metric-val status-good\";\n                                    boxPh.classList.remove('alert-red');\n                                }\n                            } else {\n                                phVal.innerText = \"--\";\n                                phVal.className = \"metric-val text-secondary\";\n                                boxPh.classList.remove('alert-red');\n                            }\n\n                            // Check Suhu\n                            if (data.temp !== null && data.temp !== undefined && !Number.isNaN(parseFloat(data.temp))) {\n                                const tempNum = parseFloat(data.temp);\n                                hasValidSensor = true;\n                                tempVal.innerText = tempNum.toFixed(1) + \"°C\";\n\n                                if (tempNum < THRESHOLDS.temp.min || tempNum > THRESHOLDS.temp.max) {\n                                    isWarning = true;\n                                    tempVal.className = \"metric-val status-warn\";\n                                    boxTemp.classList.add('alert-red');\n                                } else {\n                                    tempVal.className = \"metric-val status-good\";\n                                    boxTemp.classList.remove('alert-red');\n                                }\n                            } else {\n                                tempVal.innerText = \"--\";\n                                tempVal.className = \"metric-val text-secondary\";\n                                boxTemp.classList.remove('alert-red');\n                            }\n\n                            // Klasifikasi NORMAL vs AMARAN\n                            if (!hasValidSensor) {\n                                badge.className = \"badge bg-info text-dark\";\n                                badge.innerText = \"ONLINE\";\n                            } else if (isWarning) {\n                                countWarning++;\n                                badge.className = \"badge bg-danger\";\n                                badge.innerText = \"AMARAN\";\n                            } else {\n                                countNormal++;\n                                badge.className = \"badge bg-success\";\n                                badge.innerText = \"NORMAL\";\n                            }\n                        }\n                    });\n\n                    document.getElementById('kpiNormal').innerText = countNormal;\n                    document.getElementById('kpiWarning').innerText = countWarning;\n                    document.getElementById('kpiOffline').innerText = countNoData;\n                    document.getElementById('lastUpdate').innerText = \"Dikemaskini: \" + new Date().toLocaleTimeString('ms-MY');\n                }\n            } catch (err) {\n                console.error(err);\n                document.getElementById('lastUpdate').innerText = \"Ralat Rangkaian!\";\n            }\n        }\n\n        initPondGrid();\n        loadData();\n        setInterval(loadData, 10000);\n    </script>\n</body>\n\n</html>",
+        "output": "str",
+        "x": 400,
+        "y": 640,
+        "wires": [
+            [
+                "dca6ac5cd444e86a"
+            ]
+        ]
+    },
+    {
+        "id": "020a1c3724787a5f",
+        "type": "mqtt-broker",
+        "name": "",
+        "broker": "broker.hivemq.com",
+        "port": 1883,
+        "clientid": "",
+        "autoConnect": true,
+        "usetls": false,
+        "protocolVersion": 4,
+        "keepalive": 60,
+        "cleansession": true,
+        "autoUnsubscribe": true,
+        "birthTopic": "",
+        "birthQos": "0",
+        "birthRetain": "false",
+        "birthPayload": "",
+        "birthMsg": {},
+        "closeTopic": "",
+        "closeQos": "0",
+        "closeRetain": "false",
+        "closePayload": "",
+        "closeMsg": {},
+        "willTopic": "",
+        "willQos": "0",
+        "willRetain": "false",
+        "willPayload": "",
+        "willMsg": {},
+        "userProps": "",
+        "sessionExpiry": ""
+    },
+    {
+        "id": "98ec9b0b13dbeb64",
+        "type": "influxdb",
+        "hostname": "127.0.0.1",
+        "port": 8086,
+        "protocol": "http",
+        "database": "database",
+        "name": "",
+        "usetls": false,
+        "tls": "",
+        "influxdbVersion": "2.0",
+        "url": "http://influxdb:8086",
+        "timeout": 10,
+        "rejectUnauthorized": true
+    },
+    {
+        "id": "mysql_config",
+        "type": "MySQLdatabase",
+        "name": "MySQL Belut Kadri",
+        "host": "mysql",
+        "port": "3306",
+        "db": "iot",
+        "tz": "Asia/Kuala_Lumpur",
+        "charset": "UTF8"
+    },
+    {
+        "id": "1c013848c199b7aa",
+        "type": "global-config",
+        "env": [],
+        "modules": {
+            "node-red-contrib-influxdb": "0.7.0",
+            "node-red-node-mysql": "3.0.3",
+            "node-red-contrib-bcrypt": "0.1.6",
+            "node-red-contrib-jwt": "0.1.0"
+        }
+    }
+]
