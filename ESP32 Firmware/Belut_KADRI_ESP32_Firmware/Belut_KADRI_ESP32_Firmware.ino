@@ -3,6 +3,7 @@
 #include <LiquidCrystal_I2C.h>  // by Frank de Brabander ver 1.1.2
 #include <WiFi.h>
 #include <time.h>
+#include <sys/time.h>
 #include <WebServer.h>
 #include <Preferences.h>
 #include <PubSubClient.h>  // by Nick O'Leary ver 2.8
@@ -24,7 +25,7 @@ ModbusMaster node12;
 ModbusMaster node13;
 
 // Julat pH sasaran & tempoh buang air
-const float PH_MIN_OK = 6.8;
+const float PH_MIN_OK = 6.6;
 const float PH_MAX_OK = 7.5;
 const float PH_DRY_MIN = 8.0;                       // Bacaan sensor kering (bawah)
 const float PH_DRY_MAX = 8.9;                       // Bacaan sensor kering (atas)
@@ -113,6 +114,13 @@ const char *WIFI_PASS = "1234567890";
 // const char *WIFI_PASS = "123456789";
 const char *MQTT_BROKER = "broker.hivemq.com";
 const int MQTT_PORT = 1883;
+
+// Tetapan MQTT Alive (Heartbeat) setiap 15 minit
+const unsigned long ALIVE_INTERVAL = 15UL * 60UL * 1000UL;  // 15 minit dalam milisaat
+unsigned long lastAliveTime = 0;
+
+// Topik MQTT untuk status hidup sistem (ubah jika perlu)
+const char *TOPIC_SYS_ALIVE = "eelfarm/K01/sys/alive";
 
 // Pemboleh ubah status WiFi & NTP
 bool ntpSynced = false;
@@ -274,6 +282,13 @@ void loop() {
 		lastClockUpdate = currentMillis;
 		checkScheduleAndUpdateClock(isConnected);
 	}
+
+	// Hantar isyarat sys_alive ke MQTT setiap 15 minit
+	if (isConnected && (currentMillis - lastAliveTime >= ALIVE_INTERVAL)) {
+		lastAliveTime = currentMillis;
+		sys_alive();
+	}
+
 	readSerialInput();
 }
 
@@ -387,10 +402,48 @@ void setupWebServer() {
 	server.on("/", HTTP_GET, handleRoot);
 	server.on("/save", HTTP_POST, handleSave);
 	server.on("/test-now", HTTP_POST, handleTestNow);
+	server.on("/set-time", HTTP_POST, handleSetTime);  // <--- TAMBAH BARIS INI
 	server.begin();
 	Serial.print("Web Server aktif! Buka alamat ini di telefon: http://");
 	Serial.println(WiFi.localIP());
 }
+
+void handleSetTime() {
+	if (server.hasArg("dt")) {
+		String dt = server.arg("dt");  // Format: YYYY-MM-DDTHH:MM
+		if (dt.length() >= 16) {
+			struct tm t = {0};
+			t.tm_year = dt.substring(0, 4).toInt() - 1900;
+			t.tm_mon  = dt.substring(5, 7).toInt() - 1;
+			t.tm_mday = dt.substring(8, 10).toInt();
+			t.tm_hour = dt.substring(11, 13).toInt();
+			t.tm_min  = dt.substring(14, 16).toInt();
+			t.tm_sec  = 0;
+
+			time_t epoch = mktime(&t);
+			struct timeval tv = { .tv_sec = epoch, .tv_usec = 0 };
+			settimeofday(&tv, NULL);
+
+			ntpSynced = true;  // Tandakan masa sudah diset
+			lastTask1Day = -1; // Reset supaya jadual tetap boleh jalan hari ini
+			lastTask2Day = -1;
+
+			Serial.printf("Masa manual dikemas kini: %s\n", dt.c_str());
+
+			String resp = "<!DOCTYPE html><html lang='ms'><head><meta charset='UTF-8'>";
+			resp += "<meta name='viewport' content='width=device-width, initial-scale=1.0'>";
+			resp += "<meta http-equiv='refresh' content='2;url=/'>";
+			resp += "<style>body{font-family:Arial;text-align:center;padding:40px;background:#f4f6f9;}</style></head>";
+			resp += "<body><h2 style='color:#d97706;'>Masa Berjaya Dikemas Kini!</h2>";
+			resp += "<p>Masa baharu: <b>" + dt + "</b></p>";
+			resp += "<p>Kembali ke halaman utama...</p></body></html>";
+			server.send(200, "text/html", resp);
+			return;
+		}
+	}
+	server.send(400, "text/plain", "Format tarikh/masa tidak sah.");
+}
+
 
 void handleRoot() {
 	char currentTimeStr[25] = "Belum disegerak";
@@ -403,7 +456,7 @@ void handleRoot() {
 	snprintf(t1Val, sizeof(t1Val), "%02d:%02d", task1Hour, task1Min);
 	snprintf(t2Val, sizeof(t2Val), "%02d:%02d", task2Hour, task2Min);
 
-	String html = "<!DOCTYPE html><html lang='ms'><head>";
+String html = "<!DOCTYPE html><html lang='ms'><head>";
 	html += "<meta charset='UTF-8'>";
 	html += "<meta name='viewport' content='width=device-width, initial-scale=1.0'>";
 	html += "<title>Jadual & Testing ESP32</title>";
@@ -413,11 +466,15 @@ void handleRoot() {
 	html += "h2{margin-top:0;color:#2c3e50;text-align:center;}";
 	html += ".time-box{background:#eef4ff;padding:10px;border-radius:8px;text-align:center;color:#1a56db;font-weight:bold;margin-bottom:16px;}";
 	html += "label{display:block;font-weight:bold;margin:12px 0 6px;color:#333;}";
-	html += "input[type='time'],select{width:100%;padding:12px;font-size:16px;border:1px solid #ccc;border-radius:8px;box-sizing:border-box;background:#fff;}";
+	html += "input[type='time'],input[type='datetime-local'],select{width:100%;padding:12px;font-size:16px;border:1px solid #ccc;border-radius:8px;box-sizing:border-box;background:#fff;}";
 	html += "button{width:100%;padding:14px;margin-top:18px;background:#1a56db;color:#fff;border:none;border-radius:8px;font-size:16px;font-weight:bold;cursor:pointer;}";
 	html += "button:hover{background:#1644b0;}";
 	html += ".btn-test{background:#0d9488;margin-top:10px;}";
 	html += ".btn-test:hover{background:#0f766e;}";
+	html += ".btn-time{background:#d97706;margin-top:10px;}";
+	html += ".btn-time:hover{background:#b45309;}";
+	html += "hr{margin:20px 0;border:none;border-top:1px solid #ddd;}";
+	html += "h3{margin:0 0 8px;color:#2c3e50;text-align:center;font-size:16px;}";
 	html += "</style></head><body><div class='card'>";
 	html += "<h2>Tetapan & Commissioning</h2>";
 	html += "<div class='time-box'>Masa Semasa: " + String(currentTimeStr) + "</div>";
@@ -446,7 +503,23 @@ void handleRoot() {
 
 	html += "<form action='/test-now' method='POST'>";
 	html += "<button type='submit' class='btn-test'>Uji Kolam " + testPoolId + " Sekarang</button>";
-	html += "</form></div></body></html>";
+	html += "</form>";
+
+	html += "<hr>";
+	html += "<h3>Set Masa Manual (Jika NTP Gagal)</h3>";
+	html += "<form action='/set-time' method='POST'>";
+	html += "<label for='dt'>Tarikh & Masa:</label>";
+	html += "<input type='datetime-local' id='dt' name='dt' required>";
+	html += "<button type='submit' class='btn-time'>Kemaskini Masa Manual</button>";
+	html += "</form>";
+
+	html += "<script>";
+	html += "var now=new Date();";
+	html += "now.setMinutes(now.getMinutes()-now.getTimezoneOffset());";
+	html += "document.getElementById('dt').value=now.toISOString().slice(0,16);";
+	html += "</script>";
+
+	html += "</div></body></html>";
 
 	server.send(200, "text/html", html);
 }
@@ -664,7 +737,7 @@ void read_ph(byte tank, float *phValue, float *temperatureValue) {
 	snprintf(lineBuf, sizeof(lineBuf), "V%02d -> OPEN", val);
 	showLcd(header, "3/13: FILL SAMPLE", lineBuf, "");
 	snprintf(vLabel, sizeof(vLabel), "V%02d OPEN:", val);
-	mbvWithCountdown(val, 1, 3, vLabel, 7);  //5sec
+	mbvWithCountdown(val, 1, 3, vLabel, 20);  //5sec
 
 	// SEQ 4: Close val
 	snprintf(lineBuf, sizeof(lineBuf), "V%02d -> CLOSE", val);
@@ -835,9 +908,9 @@ bool handleWiFiAndLCD() {
 			Serial.println(WiFi.localIP());
 
 			// Jika semasa boot tadi WiFi gagal dan masa belum disegerak, segerak sekarang
-			if (!ntpSynced) {
-				syncNTPAndLCD();
-			}
+			// if (!ntpSynced) {
+			// 	syncNTPAndLCD();
+			// }
 		}
 		return true;
 	} else {
@@ -916,65 +989,43 @@ void loadMbvStates() {
 	prefs.end();
 }
 
-// Upgraded shared engine for Manual / Auto system transitions
+// Upgraded shared engine: Aktifkan semua 20 MBV SERENTAK & stop selepas 10 saat
 void applySystemValveProfile(const char *modeTitle, const char *warningLine2, const byte targetStates[20]) {
 	const byte TOTAL_MBV = 20;
+	const unsigned long runSeconds = T_OPEN / 1000UL;  // 10 saat
 
-	// // 1. Safety warning on LCD & Serial Monitor
-	// showLcd("!! SAFETY WARNING !!", warningLine2, "TYPE 'OK' ON SERIAL", "TO START SEQUENCE");
-	// Serial.println(F("========================================"));
-	// Serial.printf("MODE: %s\n", modeTitle);
-	// Serial.printf("WARNING: %s\n", warningLine2);
-	// Serial.println(F("Type 'OK' in Serial Monitor to execute."));
-	// Serial.println(F("========================================"));
+	// 1. Aktifkan semua 20 MBV serentak mengikut targetStates
+	showLcd(modeTitle, "ALL 20 MBV ACTIVE", "SYNC OPEN / CLOSE...", "");
 
-	// // Clear old Serial buffer before waiting
-	// while (Serial.available() > 0) Serial.read();
+	for (byte i = 0; i < TOTAL_MBV; i++) {
+		const ValveMap &v = MBV_MAP[i];
+		byte targetState = targetStates[i];
+		byte activePin = targetState ? v.openPin : v.closePin;
+		byte inactivePin = targetState ? v.closePin : v.openPin;
 
-	// // 2. Wait for user to type "OK"
-	// while (true) {
-	// 	if (Serial.available() > 0) {
-	// 		String input = Serial.readStringUntil('\n');
-	// 		input.trim();
-	// 		input.toUpperCase();
+		v.pcf->digitalWrite(PIN[activePin], RELAY_ON);
+		v.pcf->digitalWrite(PIN[inactivePin], RELAY_OFF);
 
-	// 		if (input == "OK") {
-	// 			Serial.printf(">>> 'OK' received. Starting %s...\n", modeTitle);
-	// 			break;
-	// 		} else if (input.length() > 0) {
-	// 			Serial.println(F("Invalid input. Please type 'OK' to proceed."));
-	// 		}
-	// 	}
-	// 	yield();  // Prevent ESP32 WDT reset
-	// }
-
-	// 3. Execute SEQ 1 -> 20 with LCD progress & live countdown
-	char progressBuf[21];
-	char actionBuf[21];
-	char vLabel[12];
-
-	for (byte i = 1; i <= TOTAL_MBV; i++) {
-		byte targetState = targetStates[i - 1];
-		const char *stateText = targetState ? "OPEN" : "CLOSE";
-
-		int pct = (i * 100) / TOTAL_MBV;
-		snprintf(progressBuf, sizeof(progressBuf), "VALVE: %02d/%02d (%3d%%)", i, TOTAL_MBV, pct);
-		snprintf(actionBuf, sizeof(actionBuf), "MBV-%02d -> %s", i, stateText);
-
-		showLcd(modeTitle, progressBuf, actionBuf, "");
-
-		snprintf(vLabel, sizeof(vLabel), "V%02d %s:", i, stateText);
-		mbvWithCountdown(i, targetState, 3, vLabel);
-
-		// Update & save latest state to flash memory
-		mbvStates[i - 1] = targetState;
-		saveMbvStates();
-
-		Serial.printf("SEQ %02d: MBV-%02d -> %s (saved to flash)\n", i, i, stateText);
+		// Kemas kini array status
+		mbvStates[i] = targetState;
+		Serial.printf("MBV-%02d -> %s (ON)\n", i + 1, targetState ? "OPEN" : "CLOSE");
 	}
 
-	showLcd(modeTitle, "VALVE: 20/20 (100%)", "ALL STATES SAVED", "STATUS: COMPLETE");
-	Serial.printf(">>> %s completed. All MBV states saved to flash.\n", modeTitle);
+	// 2. Tunggu 10 saat dengan paparan kiraan detik pada LCD
+	countdownLcd(3, "ALL MBV:", runSeconds);
+
+	// 3. Matikan kesemua pin (OPEN & CLOSE) pada ketiga-tiga PCF8575 serentak
+	for (byte i = 0; i < TOTAL_MBV; i++) {
+		const ValveMap &v = MBV_MAP[i];
+		v.pcf->digitalWrite(PIN[v.openPin], RELAY_OFF);
+		v.pcf->digitalWrite(PIN[v.closePin], RELAY_OFF);
+	}
+
+	// 4. Simpan status terkini ke memori flash
+	saveMbvStates();
+
+	showLcd(modeTitle, "ALL 20 MBV STOPPED", "ALL STATES SAVED", "STATUS: COMPLETE");
+	Serial.printf(">>> %s selesai (serentak). Semua status MBV disimpan ke flash.\n", modeTitle);
 	delay(2000);
 }
 
@@ -1322,4 +1373,38 @@ void replace_water(byte tank, float phValue) {
 	showLcd(header, "DRAIN COMPLETE", "VALVES CLOSED", "STATUS: STANDBY");
 	Serial.printf(">>> [P%02d] replace_water selesai.\n", tank);
 	delay(1500);
+}
+
+// ==========================================
+// FUNGSI HEARTBEAT: Hantar status alive ke MQTT
+// ==========================================
+void sys_alive() {
+	// Semak jika WiFi bersambung
+	if (WiFi.status() != WL_CONNECTED) {
+		Serial.println("[SYS_ALIVE] WiFi tidak bersambung. Batal penghantaran.");
+		return;
+	}
+
+	// Bina Client ID unik berdasarkan Chip ID ESP32
+	uint64_t chipId = ESP.getEfuseMac();
+	String clientId = "ESP32-Alive-" + String((uint32_t)(chipId >> 32), HEX) + String((uint32_t)chipId, HEX);
+
+	Serial.print("[SYS_ALIVE] Menyambung ke MQTT sebagai: ");
+	Serial.println(clientId);
+
+	if (mqttClient.connect(clientId.c_str())) {
+		const char *ALIVE_PAYLOAD = "{\"val\":\"ok\"}";  // Format JSON sah
+		// const char *ALIVE_PAYLOAD = "{val:'ok'}";     // Guna ini jika wajib petikan tunggal
+
+		bool ok = mqttClient.publish(TOPIC_SYS_ALIVE, ALIVE_PAYLOAD);
+		Serial.printf("[SYS_ALIVE] Publish %s -> %s (%s)\n",
+		              TOPIC_SYS_ALIVE, ALIVE_PAYLOAD, ok ? "OK" : "GAGAL");
+
+		// Pastikan paket TCP keluar sebelum putuskan sambungan
+		mqttClient.loop();
+		delay(200);
+		mqttClient.disconnect();
+	} else {
+		Serial.printf("[SYS_ALIVE] Gagal sambung MQTT, rc=%d\n", mqttClient.state());
+	}
 }
